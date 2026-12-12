@@ -1,0 +1,100 @@
+name: build-image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 上游分支或标签（如 main、v261123）
+        required: false
+        default: main
+
+env:
+  # 上游仓库；如果你 fork 了并想构建自己的改动，改成 ${{ github.repository }}
+  SOURCE_REPO: ltaoo/wx_channels_download
+  SOURCE_REF: ${{ github.event.inputs.source_ref || 'main' }}
+  WECHAT_DEB_URL: https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb
+  IMAGE: wx_video_download
+
+permissions:
+  contents: read
+  packages: write
+
+# 连续推送时只保留最后一次构建，避免多份 220MB deb 并发下载
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出本仓库（Dockerfile + workflow）
+        uses: actions/checkout@v4
+
+      - name: 释放磁盘空间（runner 默认只剩 ~14GB，不够 3.5GB 镜像 + 构建缓存）
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: 下载上游源码到 src/
+        run: |
+          set -euo pipefail
+          mkdir -p src
+          TMP="$(mktemp)"
+          HEADS="https://codeload.github.com/${SOURCE_REPO}/tar.gz/refs/heads/${SOURCE_REF}"
+          TAGS="https://codeload.github.com/${SOURCE_REPO}/tar.gz/refs/tags/${SOURCE_REF}"
+          if ! curl -fsSL --retry 3 -o "$TMP" "$HEADS"; then
+            echo "分支不存在，改试标签 $SOURCE_REF"
+            curl -fSL --retry 3 -o "$TMP" "$TAGS"
+          fi
+          tar xz --strip-components=1 -C src -f "$TMP"
+          head -3 src/go.mod
+          sed -n 's/^var AppVer = "\([^"]*\)".*/上游版本: \1/p' src/main.go
+
+      - name: 下载微信 Linux 安装包（约 220MB）
+        run: |
+          curl -fL --retry 3 -o WeChatLinux_x86_64.deb "$WECHAT_DEB_URL"
+          ls -lh WeChatLinux_x86_64.deb
+
+      - name: 计算镜像名（GHCR 要求全小写）
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.img.outputs.name }}:latest
+            ${{ steps.img.outputs.name }}:b${{ github.run_number }}
+          build-args: |
+            WECHAT_DEB=WeChatLinux_x86_64.deb
+          cache-from: type=registry,ref=${{ steps.img.outputs.name }}:buildcache
+          cache-to: type=registry,ref=${{ steps.img.outputs.name }}:buildcache,mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=微信视频号下载器（Webtop + WeChat Linux + 下载器）
+
+      - name: 输出摘要
+        run: |
+          {
+            echo "### 构建完成"
+            echo ""
+            echo "- 镜像：\`${{ steps.img.outputs.name }}:latest\`"
+            echo "- 架构：linux/amd64"
+            echo "- 用法：\`docker pull ${{ steps.img.outputs.name }}:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
