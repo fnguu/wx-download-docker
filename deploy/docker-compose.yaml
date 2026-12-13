@@ -112,3 +112,34 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+  # 嗅探控制台：选博主、开关来源、立即扫描
+  # 走 wxnet 用户网络访问 wx_download:2022；宿主机 7441 映射容器 3001
+  # 前置：docker network create wxnet && docker network connect wxnet wx_download
+  #      （connect 给运行中的容器加一块网卡，不重建、不影响微信登录态）
+  webui:
+    image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
+    container_name: wx_webui
+    restart: unless-stopped
+    entrypoint: ["python3", "/app/webui.py"]
+    ports:
+      - "${WEBUI_PORT:-7441}:3001"
+    networks:
+      - wxnet
+    environment:
+      API_BASE: http://wx_download:2022
+      STATE_DIR: /state
+      WEBUI_PORT: "3001"
+      TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
+    volumes:
+      - ${WX_DATA_DIR:-./data}/webui:/app:ro
+      - ${WX_DATA_DIR:-./data}/sniffer-state:/state
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  wxnet:
+    external: true

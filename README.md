@@ -88,6 +88,13 @@ downloads/
 cd deploy && docker compose up -d sniffer   # 详情见 docs/nas-deploy.md 第三节
 ```
 
+还能再加一个 `webui` sidecar：网页上勾选**哪些博主需要同步**、开关「赞过 / 看过」来源、手动触发扫描。
+
+```bash
+docker network create wxnet && docker network connect wxnet wx_download
+cd deploy && docker compose up -d webui     # http://<NAS-IP>:7441
+```
+
 ## 开销
 
 - 公开仓库的 Actions 与 GHCR 存储免费；镜像约 3.6GB
