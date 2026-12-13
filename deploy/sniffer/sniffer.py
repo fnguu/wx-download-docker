@@ -38,6 +38,7 @@ STATE_DIR = os.environ.get("STATE_DIR", "/state")
 CONFIG_FILE = os.path.join(STATE_DIR, "config.json")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 TRIGGER_FILE = os.path.join(STATE_DIR, "trigger")
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "/downloads")
 
 # 环境变量作为兜底默认值（没有 WebUI 时也能用）
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "900"))
@@ -125,6 +126,7 @@ def load_config():
         # 发布时间窗（天）：0 = 不限。只影响"要不要下"，不影响基线记录
         "video_days": int(settings.get("video_days") or 0),
         "replay_days": int(settings.get("replay_days") or 0),
+        "redownload_missing": bool(settings.get("redownload_missing") or False),
     }
 
 
@@ -185,7 +187,25 @@ def as_video(obj):
     }
 
 
-def create_task(video):
+def delete_tasks_for(external_id):
+    """删掉该内容已有的下载任务，让「重新下载缺失」能绕过服务端的重复拦截。"""
+    r = api("/api/v1/download_task/list?page=1&page_size=500", timeout=60)
+    if r.get("_err"):
+        return 0
+    cid = f"wxchannels:{external_id}"
+    ids = [t["id"] for t in ((r.get("data") or {}).get("list") or [])
+           if t.get("content_id") == cid]
+    if not ids:
+        return 0
+    api("/api/v1/download_task/delete", {"task_ids": ids, "delete_files": False}, timeout=60)
+    return len(ids)
+
+
+def create_task(video, force=False):
+    if force:
+        n = delete_tasks_for(video["external_id"])
+        if n:
+            log(f"  清理旧任务 {n} 个（重新下载缺失）")
     payload = {"objects": [{
         "platform": "wxchannels",
         "content": video["obj"],
@@ -207,15 +227,21 @@ def create_task(video):
 # ---------- 三类来源 ----------
 
 def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
-                  label, init_only=False):
+                  label, init_only=False, force_ids=None):
     """比对「已下载(seen)」「基线跳过(skipped)」，决定下哪些。返回 (新建数, 候选数)。
 
     max_days == 0 ：只同步新内容。首次见到的整批记为 skipped，之后只挑没见过的。
     max_days >  0 ：最近 N 天内的都纳入候选，**包括当初被基线跳过的**——
                     否则把 0 改成 3 什么也不会发生。已下载过的仍不重复下。
     """
-    not_downloaded = [v for v in videos if v["external_id"] not in seen]
+    force_ids = force_ids or set()
+    # 已下载过的默认不再碰；只有当「重下缺失」打开且文件确实不在时才回收
+    not_downloaded = [v for v in videos
+                      if v["external_id"] not in seen or v["external_id"] in force_ids]
     not_downloaded.sort(key=lambda v: v["createtime"])
+
+    forced = [v for v in not_downloaded if v["external_id"] in force_ids]
+    rest = [v for v in not_downloaded if v["external_id"] not in force_ids]
 
     if init_only:
         for v in not_downloaded:
@@ -225,8 +251,8 @@ def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
 
     if max_days > 0:
         cutoff = int(time.time()) - max_days * 86400
-        eligible = [v for v in not_downloaded if (v["createtime"] or 0) >= cutoff]
-        outside = len(not_downloaded) - len(eligible)
+        eligible = forced + [v for v in rest if (v["createtime"] or 0) >= cutoff]
+        outside = len(rest) - (len(eligible) - len(forced))
         if outside:
             log(f"{label}: 跳过 {outside} 条超出 {max_days} 天")
         if not eligible:
@@ -235,11 +261,14 @@ def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
             return 0, 0
     else:
         if first_time:
-            for v in not_downloaded:
+            for v in rest:
                 skipped[v["external_id"]] = int(time.time())
-            log(f"{label}: 首次记录基线 {len(not_downloaded)} 条（只同步之后的新内容）")
-            return 0, len(not_downloaded)
-        eligible = [v for v in not_downloaded if v["external_id"] not in skipped]
+            log(f"{label}: 首次记录基线 {len(rest)} 条（只同步之后的新内容）")
+            eligible = forced
+            if not eligible:
+                return 0, 0
+        else:
+            eligible = forced + [v for v in rest if v["external_id"] not in skipped]
         if not eligible:
             log(f"{label}: 无新视频（当前 {len(videos)} 条）")
             return 0, 0
@@ -254,14 +283,71 @@ def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
             log(f"  [dry-run] {who}{v['external_id']} {when} {v['title'][:30]}")
             seen[v["external_id"]] = int(time.time())
             continue
-        task_id, err = create_task(v)
+        task_id, err = create_task(v, force=v["external_id"] in force_ids)
         if err:
             log(f"  ✗ {who}{v['external_id']} {v['title'][:24]}: {err}")
             continue                     # 不记 seen，下一轮重试
         log(f"  ✓ task={task_id} {who}{when} {v['title'][:30]}")
         seen[v["external_id"]] = int(time.time())
+        force_ids.discard(v["external_id"])
         created += 1
     return created, len(eligible)
+
+
+def stem_of(v):
+    """视频的「日期_时间」前缀，与归档器新命名保持一致。"""
+    if not v.get("createtime"):
+        return ""
+    return datetime.fromtimestamp(v["createtime"], TZ).strftime("%Y%m%d_%H%M%S")
+
+
+def date_of(v):
+    if not v.get("createtime"):
+        return ""
+    return datetime.fromtimestamp(v["createtime"], TZ).strftime("%Y%m%d")
+
+
+def title_key(v):
+    """用于匹配旧命名（YYYYMMDD-标题_画质.mp4）的标题片段。"""
+    t = (v.get("title") or "").replace("\n", " ").strip()
+    for ch in '/\\:*?"<>|':
+        t = t.replace(ch, "_")
+    t = " ".join(t.split())
+    return t[:10]
+
+
+def existing_files():
+    """下载目录下所有已归档文件名（两层：博主/文件）。失败返回 None。"""
+    names = []
+    try:
+        for entry in os.scandir(DOWNLOADS_DIR):
+            if not entry.is_dir(follow_symlinks=False) or entry.name.startswith("."):
+                continue
+            for f in os.scandir(entry.path):
+                if f.is_file():
+                    names.append(f.name)
+    except OSError as e:
+        log(f"扫描下载目录失败（重下缺失功能不可用）: {e}")
+        return None
+    return names
+
+
+def file_present(v, names):
+    """该视频对应的文件是否还在。
+
+    同时兼容新旧命名：
+        新  20261213_213536-标题_720p.mp4
+        旧  20261213-标题_720p.mp4
+    旧命名只到日，单独按日匹配会误判，所以再叠一层标题片段。
+    """
+    st = stem_of(v)
+    if st and any(n.startswith(st + "-") for n in names):
+        return True
+    d = date_of(v)
+    key = title_key(v)
+    if d and key:
+        return any(n.startswith(d + "-") and key in n for n in names)
+    return False
 
 
 def downloaded_ids():
@@ -311,10 +397,26 @@ def run_once(st, init_only=False):
         st["last_run"] = {"at": int(time.time()), "summary": "微信登录态不可用"}
         return 0
 
-    reconcile_seen(st)
+    if not st.get("reconciled"):
+        reconcile_seen(st)
+        st["reconciled"] = True
 
     created = 0
     notes = []
+    names = existing_files() if cfg.get("redownload_missing") else None
+    if cfg.get("redownload_missing") and names is None:
+        log("下载目录不可读，本轮不做缺失检测")
+
+    def missing_ids(videos, seen):
+        """已标记下载但磁盘上找不到对应文件的 id。"""
+        if names is None:
+            return set()
+        miss = {v["external_id"] for v in videos
+                if v["external_id"] in seen and not file_present(v, names)}
+        if miss:
+            log(f"  检测到 {len(miss)} 条已下载但文件缺失，将重新下载")
+        return miss
+
     for k in ("liked", "history", "replay"):      # 本轮计数归零，避免残留上一轮
         st[k]["last_count"] = 0
 
@@ -351,7 +453,8 @@ def run_once(st, init_only=False):
             vids = [v for v in (as_video(o) for o in unwrap_objects(
                 api(f"/api/channels/contact/feed/list?username={q}"))) if v]
             n, found = handle_source(vids, rec["seen"], rec["skipped"], first_video,
-                                     days, cfg["max_per_run"], nick, init_only)
+                                     days, cfg["max_per_run"], nick, init_only,
+                                     missing_ids(vids, rec["seen"]))
             created += n
             if found:
                 notes.append(f"{nick}+{found}")
@@ -362,7 +465,8 @@ def run_once(st, init_only=False):
                 api(f"/api/channels/live/replay/list?username={q}"))) if v]
             n2, found2 = handle_source(rv, rec["replay_seen"], rec["replay_skipped"],
                                        first_replay, days, cfg["replay_max_per_run"],
-                                       f"{nick}·回放", init_only)
+                                       f"{nick}·回放", init_only,
+                                       missing_ids(rv, rec["replay_seen"]))
             st["replay"]["last_count"] = st["replay"].get("last_count", 0) + len(rv)
             st["replay"]["last_sync"] = int(time.time())
             created += n2
@@ -381,7 +485,8 @@ def run_once(st, init_only=False):
         n, found = handle_source(vids, st["liked"]["seen"],
                                  st["liked"].setdefault("skipped", {}),
                                  not st["liked"].get("initialized"),
-                                 cfg["video_days"], cfg["max_per_run"], "赞过", init_only)
+                                 cfg["video_days"], cfg["max_per_run"], "赞过", init_only,
+                                 missing_ids(vids, st["liked"]["seen"]))
         st["liked"]["initialized"] = True
         st["liked"]["last_sync"] = int(time.time())
         st["liked"]["last_count"] = len(vids)
@@ -397,7 +502,8 @@ def run_once(st, init_only=False):
         n, found = handle_source(vids, st["history"]["seen"],
                                  st["history"].setdefault("skipped", {}),
                                  not st["history"].get("initialized"),
-                                 cfg["video_days"], cfg["max_per_run"], "看过", init_only)
+                                 cfg["video_days"], cfg["max_per_run"], "看过", init_only,
+                                 missing_ids(vids, st["history"]["seen"]))
         st["history"]["initialized"] = True
         st["history"]["last_sync"] = int(time.time())
         st["history"]["last_count"] = len(vids)

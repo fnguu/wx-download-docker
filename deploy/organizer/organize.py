@@ -118,9 +118,10 @@ def main():
             title = clean_component(m.group("title"))
             ext = m.group("ext").lower()
             try:
-                date_str = datetime.fromtimestamp(int(m.group("ts")), CST).strftime("%Y%m%d")
+                # 日期+时间：同名直播回放靠秒级时间戳就能区分，不再依赖冲突后缀
+                date_str = datetime.fromtimestamp(int(m.group("ts")), CST).strftime("%Y%m%d_%H%M%S")
             except (ValueError, OSError, OverflowError):
-                date_str = datetime.now(CST).strftime("%Y%m%d")
+                date_str = datetime.now(CST).strftime("%Y%m%d_%H%M%S")
 
             dims = mp4_dimensions(entry.path)
             label = quality_label(*dims) if dims else m.group("spec")
@@ -143,9 +144,7 @@ def main():
                     pass
                 # 直播回放标题通常全都一样（如「欢迎来到我的直播间」），同日多条会撞名。
                 # 用同一个时间戳补时分，仍冲突再加序号。
-                stamp = datetime.fromtimestamp(int(m.group("ts")), CST).strftime("%H%M") \
-                    if m.group("ts") else "0000"
-                base = f"{date_str}-{title}_{label}-{stamp}"
+                base = f"{date_str}-{title}_{label}"
                 target = os.path.join(target_dir, f"{base}.{ext}")
                 seq = 2
                 while os.path.exists(target):

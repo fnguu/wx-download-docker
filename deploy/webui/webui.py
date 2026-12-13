@@ -48,7 +48,8 @@ PORT = int(os.environ.get("WEBUI_PORT", "3001"))
 DEFAULT_CONFIG = {
     "version": 2,
     "settings": {"poll_seconds": 900, "max_per_run": 5, "replay_max_per_run": 1,
-                 "video_days": 0, "replay_days": 0, "backfill": False},
+                 "video_days": 0, "replay_days": 0, "backfill": False,
+                 "redownload_missing": False},
     "accounts": {},                       # username -> {video, replay, days, nickname}
     "liked": {"enabled": False, "flag": 7},
     "history": {"enabled": False},
@@ -271,6 +272,8 @@ def save(payload):
     if "history_enabled" in payload:
         cfg["history"]["enabled"] = bool(payload["history_enabled"])
     s = payload.get("settings") or {}
+    if "redownload_missing" in s:
+        cfg["settings"]["redownload_missing"] = bool(s["redownload_missing"])
     for k, lo, hi in (("poll_seconds", 120, 86400), ("max_per_run", 1, 50),
                       ("replay_max_per_run", 1, 20)):
         if k in s:
@@ -425,6 +428,11 @@ button.primary:hover{filter:brightness(1.08);color:#fff}
     <div><label class="f">单博主每轮上限</label><input type="number" class="big" id="maxr" min="1" max="50"></div>
     <div><label class="f">回放每轮上限</label><input type="number" class="big" id="rpmax" min="1" max="20"></div>
   </div>
+  <div class="row" style="margin-top:12px">
+    <div class="who"><b>重新下载缺失文件</b><span>关闭时：标记为已下载的永不重下（就算文件被删）</span></div>
+    <div class="ctl"><div class="tog"><span>开启</span>
+      <label class="switch"><input type="checkbox" id="redl"><span class="sl"></span></label></div></div>
+  </div>
   <div class="btns">
     <button onclick="doSave()" class="primary">保存设置</button>
     <button onclick="doScan()">立即扫描一轮</button>
@@ -497,6 +505,7 @@ async function load(){
   $('poll').value = r.settings.poll_seconds;
   $('maxr').value = r.settings.max_per_run;
   $('rpmax').value = r.settings.replay_max_per_run || 1;
+  $('redl').checked = !!r.settings.redownload_missing;
 }
 
 async function doSave(){
@@ -509,7 +518,8 @@ async function doSave(){
   const body = {accounts,
     liked_enabled:$('liked').checked, history_enabled:$('hist').checked,
     settings:{poll_seconds:+$('poll').value, max_per_run:+$('maxr').value,
-              replay_max_per_run:+$('rpmax').value}};
+              replay_max_per_run:+$('rpmax').value,
+              redownload_missing:$('redl').checked}};
   const r = await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)}).then(x=>x.json());
   toast(r.ok?'已保存':'保存失败'); load();
