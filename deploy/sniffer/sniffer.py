@@ -101,6 +101,9 @@ def load_config():
         "history": cfg.get("history") or {"enabled": False},
         "replay": cfg.get("replay") or {"enabled": False},
         "replay_max_per_run": int(settings.get("replay_max_per_run") or 1),
+        # 发布时间窗（天）：0 = 不限。只影响"要不要下"，不影响基线记录
+        "video_days": int(settings.get("video_days") or 0),
+        "replay_days": int(settings.get("replay_days") or 0),
     }
 
 
@@ -182,9 +185,20 @@ def create_task(video):
 
 # ---------- 三类来源 ----------
 
-def handle_source(st, key, videos, seen, init_only, backfill, max_per_run, label, first_time):
-    """把一批视频和 seen 比对，决定下哪些。返回 (新建数, 本轮发现数)。"""
+def handle_source(st, key, videos, seen, init_only, backfill, max_per_run, label,
+                  first_time, days=0):
+    """把一批视频和 seen 比对，决定下哪些。返回 (新建数, 本轮发现数)。
+
+    days > 0 时只考虑最近 N 天内发布的，超窗的既不下载也不记 seen。
+    """
     new = [v for v in videos if v["external_id"] not in seen]
+    if days > 0:
+        cutoff = int(time.time()) - days * 86400
+        fresh = [v for v in new if (v["createtime"] or 0) >= cutoff]
+        skipped = len(new) - len(fresh)
+        if skipped:
+            log(f"{label}: 跳过 {skipped} 条超出 {days} 天的旧内容")
+        new = fresh
     new.sort(key=lambda v: v["createtime"])
 
     if init_only or (first_time and not backfill):
@@ -251,7 +265,7 @@ def run_once(st, init_only=False):
         vids = [v for v in (as_video(o) for o in unwrap_objects(api(f"/api/channels/contact/feed/list?username={q}"))) if v]
         n, found = handle_source(st, "follow", vids, rec["seen"], init_only,
                                  cfg["backfill"], cfg["max_per_run"],
-                                 f"{nick}", first_time)
+                                 f"{nick}", first_time, cfg["video_days"])
         created += n
         if found:
             notes.append(f"{nick}+{found}")
@@ -263,7 +277,8 @@ def run_once(st, init_only=False):
                 api(f"/api/channels/live/replay/list?username={q}"))) if v]
             n2, found2 = handle_source(st, "replay", rv, st["replay"]["seen"], init_only,
                                        cfg["backfill"], cfg["replay_max_per_run"],
-                                       f"{nick}·回放", not st["replay"].get("initialized"))
+                                       f"{nick}·回放", not st["replay"].get("initialized"),
+                                       cfg["replay_days"])
             st["replay"]["initialized"] = True
             st["replay"]["last_sync"] = int(time.time())
             st["replay"]["last_count"] = st["replay"].get("last_count", 0) + len(rv)
@@ -280,7 +295,7 @@ def run_once(st, init_only=False):
             api(f"/api/channels/interactioned/list?flag={key}"))) if v]
         n, found = handle_source(st, "liked", vids, st["liked"]["seen"], init_only,
                                  cfg["backfill"], cfg["max_per_run"],
-                                 "赞过", not st["liked"].get("initialized"))
+                                 "赞过", not st["liked"].get("initialized"), cfg["video_days"])
         st["liked"]["initialized"] = True
         st["liked"]["last_sync"] = int(time.time())
         st["liked"]["last_count"] = len(vids)
@@ -295,7 +310,7 @@ def run_once(st, init_only=False):
             api("/api/channels/play/history"))) if v]
         n, found = handle_source(st, "history", vids, st["history"]["seen"], init_only,
                                  cfg["backfill"], cfg["max_per_run"],
-                                 "看过", not st["history"].get("initialized"))
+                                 "看过", not st["history"].get("initialized"), cfg["video_days"])
         st["history"]["initialized"] = True
         st["history"]["last_sync"] = int(time.time())
         st["history"]["last_count"] = len(vids)

@@ -200,9 +200,9 @@ docker compose up -d sniffer
 docker logs -f wx_sniffer
 ```
 
-`sniffer` 用 `network_mode: "container:wx_download"` 共享主容器网络，直接访问 `127.0.0.1:2022`，不需要把 API 端口暴露到宿主。
+`sniffer` 和主容器在同一个 compose 项目里，直接用 `http://wx-download:2022` 访问，不需要把 API 端口暴露到宿主。
 
-> 这里**不能**写 `service:wx-download`。若主容器不是由本 compose 创建的，用 `service:` 会让 compose 试图重建主容器并报 `container name already in use`——真重建了微信登录态就没了。`container:` 只挂网络，不碰容器。
+> 早期版本的 compose 曾用 `network_mode: "container:wx_download"` 绕开「主容器不由 compose 管理」的问题。现在四个服务同属一个项目，这段已经去掉；如果你是从旧配置迁移过来的，直接 `docker compose up -d` 让它把网络换成项目内网即可。
 
 ### 调参与排错
 
@@ -232,6 +232,10 @@ docker run --rm --network container:wx_download \
 
 ## 四、WebUI 控制台（端口 7441 → 容器 3001）
 
+> 四个服务已经收进**同一个 compose 项目**（`name: wxdownload`），`docker compose up -d` 一把起全栈，服务间用 `http://wx-download:2022` 走项目内网络，不再需要 `docker network connect` 或 `network_mode: container:` 这些绕法。
+>
+> 注意：首次把已在跑的主容器纳入 compose 管理时，compose 会因为 env 变化重建它一次——微信登录态存在 `/config` 里通常能留住，但保险起见重建后去 7340 确认一下登录状态。换来的是**重启后依然带 `WX_VIDEO_RUN_AS_ROOT`**，不会再出现「改了配置重启又没下载按钮」。
+
 命令行调参太笨，加一个零依赖的网页控制台：`deploy/webui/webui.py`，只用标准库，`http.server` 起在容器 3001，宿主机映射 **7441**。
 
 ```bash
@@ -249,7 +253,7 @@ cd deploy && docker compose up -d webui
 |---|---|
 | 同步这些博主 | 从微信关注列表读出来，逐个开关；关掉的不参与嗅探 |
 | 同步来源 | 「赞过的视频」「看过（播放历史）」「直播回放」三个独立开关 |
-| 节奏 | 轮询间隔、单博主每轮上限、新博主是否补历史 |
+| 节奏 | 轮询间隔、单博主每轮上限、回放每轮上限、**视频/回放只看最近 N 天**、新博主是否补历史 |
 | 立即扫描 | 不用等下一拍，写 `trigger` 文件让嗅探器立刻跑一轮 |
 
 新增关注不必改配置：点「重新读取关注列表」即可，新博主默认开启。取关的博主会保留在列表里并标「已取关」，不会静默消失。
@@ -263,6 +267,17 @@ cd deploy && docker compose up -d webui
 | `config.json` | WebUI | 博主开关、来源开关、节奏。嗅探器每轮重读，改完无需重启 |
 | `state.json` | 嗅探器 | 各来源已同步进度、上次运行摘要 |
 | `trigger` | WebUI | 「立即扫描」，嗅探器每 20 秒检查一次 mtime |
+
+### 时间窗：只看最近 N 天
+
+两个独立输入，`0` 表示不限：
+
+| 项 | 作用范围 |
+|---|---|
+| 视频只看最近 N 天 | 博主动态、赞过、看过 |
+| 回放只看最近 N 天 | 直播回放 |
+
+超窗的内容**既不下载也不记 seen**，日志会写「跳过 N 条超出 30 天的旧内容」。这样把 N 调大之后，原来被跳过的还能补下来；反过来说，调小 N 也不会误删已下载的文件。
 
 ### 关于「直播回放」
 

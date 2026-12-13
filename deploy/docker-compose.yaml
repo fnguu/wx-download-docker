@@ -1,15 +1,16 @@
-# NAS 部署（含 TUN 修复 + 按博主自动归档）
+# 微信视频号下载器 —— 完整栈（单 compose 项目）
 #
-# 目录约定（由 .env 的 WX_DATA_DIR 决定，默认 ./data）：
-#   ${WX_DATA_DIR}/config     -> 容器 /config（微信登录态、machine-id、config.yaml）
-#   ${WX_DATA_DIR}/downloads  -> 容器 /config/Downloads（下载的视频落这里）
+#   wx-download  网页微信 + 下载器（7340）
+#   organizer    下载完成后按博主归档
+#   sniffer      嗅探：博主更新 / 赞过 / 看过 / 直播回放 → 自动建任务
+#   webui        嗅探控制台（7441）
 #
-# 用法：
-#   cd deploy && cp .env.example .env    # 改端口 / PUID / PGID / 数据目录
-#   docker compose up -d
-#   open http://<NAS-IP>:${WEB_PORT}
+#   cd deploy && cp .env.example .env && docker compose up -d
+#
+# 目录（WX_DATA_DIR 下）：
+#   config/  downloads/  organizer/  sniffer/  sniffer-state/  webui/
 
-name: wx-download
+name: wxdownload
 
 services:
   wx-download:
@@ -18,37 +19,29 @@ services:
     hostname: wx-linux                 # 别改：微信拿 hostname + machine-id 算设备指纹
     restart: unless-stopped
 
-    # 微信内置 Chromium 需要较大的 /dev/shm，否则渲染进程会崩
-    shm_size: 1gb
-
+    shm_size: 1gb                      # 微信内置 Chromium 需要，否则渲染进程会崩
     security_opt:
-      - seccomp:unconfined             # 微信/Chromium 子进程需要
+      - seccomp:unconfined
     cap_add:
       - NET_ADMIN                      # TUN 代理必需
     devices:
-      - /dev/net/tun:/dev/net/tun      # 下载器走 TUN 抓包，缺了会启动失败
+      - /dev/net/tun:/dev/net/tun      # 下载器走 TUN 抓包，缺了起不来
 
     environment:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-Asia/Shanghai}
-      RESOLUTION: ${RESOLUTION:-1600x900x24}   # 软渲染别开 2K/4K，否则微信播放卡顿
+      RESOLUTION: ${RESOLUTION:-1600x900x24}
       WECHAT_AUTOSTART: "true"
       WX_VIDEO_AUTOSTART: "true"
-
-      # ↓↓↓ 这两行是关键，缺了会出现「视频号里没有下载按钮」 ↓↓↓
-      # 下载器二进制靠 setcap cap_net_admin 建 TUN，但 /config 若在带 nosuid 的挂载上，
-      # 文件 capability 会完全失效，普通用户建 tun 直接报：
+      # 这两行是「下载按钮能出现」的前提，必须写进 env：
+      # /config 若在 nosuid 挂载上，二进制 setcap 失效，普通用户建 TUN 报
       #   tun.New: operation not permitted
-      # 表现为 2022/2023 端口不监听、页面注入层不存在、按钮不出现，且日志一片安静。
-      WX_VIDEO_RUN_AS_ROOT: "true"     # 以真实 root 跑下载器，绕过 nosuid 限制
-      ENABLE_LOG: "true"               # 别关日志，这类问题没日志无从排查
+      ENABLE_LOG: "true"
+      WX_VIDEO_RUN_AS_ROOT: "true"
 
     ports:
-      - "${WEB_PORT:-7340}:3000"       # 左侧宿主机端口，被占用就换 7341
-      # 需要从局域网其他机器调 API / 用 MITM 代理时才放开：
-      # - "${API_PORT:-7342}:2022"
-      # - "${PROXY_PORT:-7343}:2023"
+      - "${WEB_PORT:-7340}:3000"
 
     volumes:
       - ${WX_DATA_DIR:-./data}/config:/config
@@ -60,13 +53,11 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # 下载完成后归档：按博主建子目录、加日期前缀、按实际分辨率标注画质
-  # 与主容器解耦；说明见 docs/nas-deploy.md
   organizer:
     image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
     container_name: wx_organizer
     restart: unless-stopped
-    user: "0:0"                        # 需要 chown 回 PUID，故以 root 跑
+    user: "0:0"                        # 需要 chown 回 PUID
     entrypoint: ["python3", "/app/organize.py"]
     environment:
       DOWNLOADS_DIR: /downloads
@@ -77,46 +68,35 @@ services:
       POLL_SECONDS: ${POLL_SECONDS:-10}
     volumes:
       - ${WX_DATA_DIR:-./data}/downloads:/downloads
-      - ./organizer:/app:ro
+      - ${WX_DATA_DIR:-./data}/organizer:/app:ro
+    depends_on:
+      - wx-download
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
 
-  # 嗅探器：关注的博主发新视频时自动建下载任务
-  # 共用主容器网络命名空间 → 直接访问 127.0.0.1:2022，不额外暴露 API 端口。
-  # 注意这里必须写 container:wx_download 而不是 service:wx-download：
-  # 若主容器不是由本 compose 创建的，用 service: 会触发 compose 重建主容器
-  # （会丢微信登录态），用 container: 只挂载已有容器的网络。
   sniffer:
     image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
     container_name: wx_sniffer
     restart: unless-stopped
-    network_mode: "container:wx_download"
     entrypoint: ["python3", "/app/sniffer.py"]
     environment:
-      API_BASE: http://127.0.0.1:2022
-      POLL_SECONDS: ${SNIFFER_POLL_SECONDS:-900}
-      BACKFILL: ${SNIFFER_BACKFILL:-false}
-      MAX_PER_RUN: ${SNIFFER_MAX_PER_RUN:-5}
-      TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
-      INCLUDE: ${SNIFFER_INCLUDE:-}
-      EXCLUDE: ${SNIFFER_EXCLUDE:-}
-      DRY_RUN: ${SNIFFER_DRY_RUN:-false}
+      API_BASE: http://wx-download:2022
+      STATE_DIR: /state
+      DRY_RUN: "${SNIFFER_DRY_RUN:-false}"
     volumes:
       - ${WX_DATA_DIR:-./data}/sniffer:/app:ro
       - ${WX_DATA_DIR:-./data}/sniffer-state:/state
+    depends_on:
+      - wx-download
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
 
-  # 嗅探控制台：选博主、开关来源、立即扫描
-  # 走 wxnet 用户网络访问 wx_download:2022；宿主机 7441 映射容器 3001
-  # 前置：docker network create wxnet && docker network connect wxnet wx_download
-  #      （connect 给运行中的容器加一块网卡，不重建、不影响微信登录态）
   webui:
     image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
     container_name: wx_webui
@@ -124,22 +104,18 @@ services:
     entrypoint: ["python3", "/app/webui.py"]
     ports:
       - "${WEBUI_PORT:-7441}:3001"
-    networks:
-      - wxnet
     environment:
-      API_BASE: http://wx_download:2022
+      API_BASE: http://wx-download:2022
       STATE_DIR: /state
       WEBUI_PORT: "3001"
       TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
     volumes:
       - ${WX_DATA_DIR:-./data}/webui:/app:ro
       - ${WX_DATA_DIR:-./data}/sniffer-state:/state
+    depends_on:
+      - wx-download
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
-
-networks:
-  wxnet:
-    external: true

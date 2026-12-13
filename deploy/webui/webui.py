@@ -38,7 +38,7 @@ PORT = int(os.environ.get("WEBUI_PORT", "3001"))
 DEFAULT_CONFIG = {
     "version": 1,
     "settings": {"poll_seconds": 900, "max_per_run": 5, "backfill": False,
-                 "replay_max_per_run": 1},
+                 "replay_max_per_run": 1, "video_days": 0, "replay_days": 0},
     "accounts": {},                       # username -> {enabled, nickname}
     "liked": {"enabled": False, "flag": 7},
     "history": {"enabled": False},
@@ -199,7 +199,8 @@ def save(payload):
         cfg["replay"]["enabled"] = bool(payload["replay_enabled"])
     s = payload.get("settings") or {}
     for k, lo, hi in (("poll_seconds", 120, 86400), ("max_per_run", 1, 50),
-                      ("replay_max_per_run", 1, 20)):
+                      ("replay_max_per_run", 1, 20),
+                      ("video_days", 0, 3650), ("replay_days", 0, 3650)):
         if k in s:
             try:
                 cfg["settings"][k] = max(lo, min(hi, int(s[k])))
@@ -329,6 +330,8 @@ code{font-size:12px;background:var(--bg);border:1px solid var(--line);border-rad
     <div><label class="f">轮询间隔（秒，最小 120）</label><input type="number" id="poll" min="120"></div>
     <div><label class="f">单博主每轮上限</label><input type="number" id="maxr" min="1" max="50"></div>
     <div><label class="f">回放每轮上限</label><input type="number" id="rpmax" min="1" max="20"></div>
+    <div><label class="f">视频只看最近 N 天（0=不限）</label><input type="number" id="vdays" min="0" max="3650"></div>
+    <div><label class="f">回放只看最近 N 天（0=不限）</label><input type="number" id="rdays" min="0" max="3650"></div>
   </div>
   <div class="row" style="margin-top:10px">
     <div class="who"><b>新博主补历史</b><span>开启后首次嗅探会连历史视频一起下</span></div>
@@ -391,6 +394,8 @@ async function load(){
   $('poll').value = r.settings.poll_seconds;
   $('maxr').value = r.settings.max_per_run;
   $('rpmax').value = r.settings.replay_max_per_run || 1;
+  $('vdays').value = r.settings.video_days || 0;
+  $('rdays').value = r.settings.replay_days || 0;
   $('backfill').checked = !!r.settings.backfill;
   if(r.warnings && r.warnings.length) toast(r.warnings[0]);
 }
@@ -402,7 +407,8 @@ async function doSave(){
   const body = {accounts, liked_enabled:$('liked').checked, history_enabled:$('hist').checked,
     replay_enabled:$('replay').checked,
     settings:{poll_seconds:+$('poll').value, max_per_run:+$('maxr').value, backfill:$('backfill').checked,
-              replay_max_per_run:+$('rpmax').value}};
+              replay_max_per_run:+$('rpmax').value,
+              video_days:+$('vdays').value, replay_days:+$('rdays').value}};
   const r = await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)}).then(r=>r.json());
   toast(r.ok?'已保存':'保存失败'); load();
