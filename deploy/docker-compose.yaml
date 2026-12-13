@@ -1,0 +1,85 @@
+# NAS 部署（含 TUN 修复 + 按博主自动归档）
+#
+# 目录约定（由 .env 的 WX_DATA_DIR 决定，默认 ./data）：
+#   ${WX_DATA_DIR}/config     -> 容器 /config（微信登录态、machine-id、config.yaml）
+#   ${WX_DATA_DIR}/downloads  -> 容器 /config/Downloads（下载的视频落这里）
+#
+# 用法：
+#   cd deploy && cp .env.example .env    # 改端口 / PUID / PGID / 数据目录
+#   docker compose up -d
+#   open http://<NAS-IP>:${WEB_PORT}
+
+name: wx-download
+
+services:
+  wx-download:
+    image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
+    container_name: wx_download
+    hostname: wx-linux                 # 别改：微信拿 hostname + machine-id 算设备指纹
+    restart: unless-stopped
+
+    # 微信内置 Chromium 需要较大的 /dev/shm，否则渲染进程会崩
+    shm_size: 1gb
+
+    security_opt:
+      - seccomp:unconfined             # 微信/Chromium 子进程需要
+    cap_add:
+      - NET_ADMIN                      # TUN 代理必需
+    devices:
+      - /dev/net/tun:/dev/net/tun      # 下载器走 TUN 抓包，缺了会启动失败
+
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Asia/Shanghai}
+      RESOLUTION: ${RESOLUTION:-1600x900x24}   # 软渲染别开 2K/4K，否则微信播放卡顿
+      WECHAT_AUTOSTART: "true"
+      WX_VIDEO_AUTOSTART: "true"
+
+      # ↓↓↓ 这两行是关键，缺了会出现「视频号里没有下载按钮」 ↓↓↓
+      # 下载器二进制靠 setcap cap_net_admin 建 TUN，但 /config 若在带 nosuid 的挂载上，
+      # 文件 capability 会完全失效，普通用户建 tun 直接报：
+      #   tun.New: operation not permitted
+      # 表现为 2022/2023 端口不监听、页面注入层不存在、按钮不出现，且日志一片安静。
+      WX_VIDEO_RUN_AS_ROOT: "true"     # 以真实 root 跑下载器，绕过 nosuid 限制
+      ENABLE_LOG: "true"               # 别关日志，这类问题没日志无从排查
+
+    ports:
+      - "${WEB_PORT:-7340}:3000"       # 左侧宿主机端口，被占用就换 7341
+      # 需要从局域网其他机器调 API / 用 MITM 代理时才放开：
+      # - "${API_PORT:-7342}:2022"
+      # - "${PROXY_PORT:-7343}:2023"
+
+    volumes:
+      - ${WX_DATA_DIR:-./data}/config:/config
+      - ${WX_DATA_DIR:-./data}/downloads:/config/Downloads
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 下载完成后归档：按博主建子目录、加日期前缀、按实际分辨率标注画质
+  # 与主容器解耦；说明见 docs/nas-deploy.md
+  organizer:
+    image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
+    container_name: wx_organizer
+    restart: unless-stopped
+    user: "0:0"                        # 需要 chown 回 PUID，故以 root 跑
+    entrypoint: ["python3", "/app/organize.py"]
+    environment:
+      DOWNLOADS_DIR: /downloads
+      OWNER_UID: ${PUID:-1000}
+      OWNER_GID: ${PGID:-1000}
+      TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
+      SETTLE_SECONDS: ${SETTLE_SECONDS:-8}
+      POLL_SECONDS: ${POLL_SECONDS:-10}
+    volumes:
+      - ${WX_DATA_DIR:-./data}/downloads:/downloads
+      - ./organizer:/app:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

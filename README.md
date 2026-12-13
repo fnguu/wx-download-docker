@@ -47,6 +47,10 @@ services:
       RESOLUTION: 1600x900x24
       WECHAT_AUTOSTART: "true"
       WX_VIDEO_AUTOSTART: "true"
+      # 关键两行：/config 若在 nosuid 挂载上，二进制的 setcap 会失效，
+      # 普通用户建 TUN 报 tun.New: operation not permitted → 视频号里没有下载按钮
+      WX_VIDEO_RUN_AS_ROOT: "true"
+      ENABLE_LOG: "true"
     ports:
       - "3000:3000"
     volumes:
@@ -60,6 +64,23 @@ sudo docker compose up -d
 ```
 
 没有 `/dev/net/tun` 或没加 `NET_ADMIN` 都会失败——TUN 是微信流量进代理的唯一可靠通道。
+
+**光有这两项还不够**：`/config` 落在带 `nosuid` 的挂载上时，下载器二进制的 `setcap cap_net_admin` 会失效，普通用户建 TUN 直接报 `operation not permitted`，表现为「桌面正常、视频能播、就是没有下载按钮」，而且日志默认是关的、什么都看不到。必须加 `WX_VIDEO_RUN_AS_ROOT: "true"` + `ENABLE_LOG: "true"`。
+
+完整的 compose（含上面两行、端口/属主/目录全部走 env）在 [`deploy/docker-compose.yaml`](deploy/docker-compose.yaml)，排错全过程和「按博主自动归档」方案见 **[docs/nas-deploy.md](docs/nas-deploy.md)**：
+
+```bash
+cd deploy && cp .env.example .env && docker compose up -d
+```
+
+归档效果——按博主建子目录、日期前缀、按**实际分辨率**标画质（`spec=xWT111` 并不代表固定清晰度，实测同一 spec 有 720p/1080p 多种）：
+
+```text
+downloads/
+└── 博主名/
+    ├── 20261213-视频标题_1080p.mp4
+    └── 20261208-另一条_720p.mp4
+```
 
 ## 开销
 

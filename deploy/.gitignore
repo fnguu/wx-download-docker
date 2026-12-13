@@ -1,0 +1,21 @@
+# 本地数据，绝不提交
+data/
+.env
+
+# 下载产物
+*.mp4
+*.mov
+*.m4v
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 备份 / 临时
+*.bak*
+*.orig
+.tmpssh/
+.DS_Store
+Thumbs.db
