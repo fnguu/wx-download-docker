@@ -131,6 +131,16 @@ def main():
             if os.path.abspath(entry.path) == os.path.abspath(target):
                 continue
             if os.path.exists(target):
+                # 同名且体积一致 → 是同一个文件（重复下载/复制），挪进 .trash，不加后缀
+                try:
+                    if os.path.getsize(target) == os.path.getsize(entry.path):
+                        trash = os.path.join(ROOT, ".trash")
+                        os.makedirs(trash, exist_ok=True)
+                        os.replace(entry.path, os.path.join(trash, entry.name))
+                        log(f"duplicate (same size) -> .trash/{entry.name}")
+                        continue
+                except OSError:
+                    pass
                 # 直播回放标题通常全都一样（如「欢迎来到我的直播间」），同日多条会撞名。
                 # 用同一个时间戳补时分，仍冲突再加序号。
                 stamp = datetime.fromtimestamp(int(m.group("ts")), CST).strftime("%H%M") \
