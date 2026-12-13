@@ -82,6 +82,12 @@ downloads/
     └── 20261208-另一条_720p.mp4
 ```
 
+还能再加一个 `sniffer` sidecar：轮询你关注的博主，**发了新视频就自动下载**，同样走上面的归档规则。
+
+```bash
+cd deploy && docker compose up -d sniffer   # 详情见 docs/nas-deploy.md 第三节
+```
+
 ## 开销
 
 - 公开仓库的 Actions 与 GHCR 存储免费；镜像约 3.6GB

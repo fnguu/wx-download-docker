@@ -83,3 +83,32 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+  # 嗅探器：关注的博主发新视频时自动建下载任务
+  # 共用主容器网络命名空间 → 直接访问 127.0.0.1:2022，不额外暴露 API 端口。
+  # 注意这里必须写 container:wx_download 而不是 service:wx-download：
+  # 若主容器不是由本 compose 创建的，用 service: 会触发 compose 重建主容器
+  # （会丢微信登录态），用 container: 只挂载已有容器的网络。
+  sniffer:
+    image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
+    container_name: wx_sniffer
+    restart: unless-stopped
+    network_mode: "container:wx_download"
+    entrypoint: ["python3", "/app/sniffer.py"]
+    environment:
+      API_BASE: http://127.0.0.1:2022
+      POLL_SECONDS: ${SNIFFER_POLL_SECONDS:-900}
+      BACKFILL: ${SNIFFER_BACKFILL:-false}
+      MAX_PER_RUN: ${SNIFFER_MAX_PER_RUN:-5}
+      TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
+      INCLUDE: ${SNIFFER_INCLUDE:-}
+      EXCLUDE: ${SNIFFER_EXCLUDE:-}
+      DRY_RUN: ${SNIFFER_DRY_RUN:-false}
+    volumes:
+      - ${WX_DATA_DIR:-./data}/sniffer:/app:ro
+      - ${WX_DATA_DIR:-./data}/sniffer-state:/state
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

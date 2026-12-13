@@ -148,3 +148,82 @@ docker logs -f wx_organizer
 2. **不要改那个模板格式**，它是归档器的解析契约。想换命名规则请改 `organize.py` 的 `PATTERN` 与拼接逻辑。
 3. 归档器以 root 跑只为 chown；不想要就把 `OWNER_UID` 设成 `none`。
 4. 本仓库镜像与官方 `ltaoo/wx_channels_download` 的模板语法不通用，别照搬上游文档。
+
+---
+
+## 三、嗅探：博主更新后自动下载
+
+下载器的代理层已经持有微信登录态，并对外暴露了两组接口，所以「嗅探」不必再开浏览器：
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/channels/status` | 登录态是否可用 |
+| `GET /api/channels/follow/list` | 关注列表（实时取自微信） |
+| `GET /api/channels/contact/feed/list?username=<u>` | 某位博主的最新动态 |
+| `POST /api/v1/download_task/create` | 建下载任务 |
+
+`deploy/sniffer/sniffer.py` 就是个轮询器：拉关注列表 → 逐个拉动态 → 和本地 state 比对 → 对新视频建任务。下载和归档仍由下载器与 `organizer` 负责，嗅探器只做「发现」。
+
+### 关键：建任务的 payload
+
+动态对象**原样回传**，服务端靠 `objectDesc.media` 建任务。少了它只会得到
+`构建下载任务失败: objectDesc.media is empty`：
+
+```json
+{
+  "objects": [{
+    "platform": "wxchannels",
+    "content": <contact/feed/list 返回的那一整条 object>,
+    "config": {},
+    "build_from_fetch": true
+  }]
+}
+```
+
+这样 `{{author}}` / `{{created_at}}` / `{{filename}}` / `{{spec}}` 四个变量才能取到值，归档器的命名契约才成立。
+只发 `create_by_url` + 裸视频 URL 是行不通的：能下下来，但拿不到作者和时间，文件名会退化。
+
+### 过滤规则
+
+动态里 `objectDesc.mediaType` 为 `4` 才是视频（`9` 是图片/直播封面）。脚本只处理 `mediaType==4` 且 `media[0].url` 非空的条目，因此直播卡片、图文不会被误下。
+
+### 首次基线
+
+`BACKFILL=false`（默认）时，第一次见到某个博主只记录当前已有视频、不下载，之后只下新出现的。
+否则一上线就会把该博主的历史视频全拉一遍。想补历史就设 `BACKFILL=true`。
+
+### 启动
+
+```bash
+cd deploy
+docker compose up -d sniffer
+docker logs -f wx_sniffer
+```
+
+`sniffer` 用 `network_mode: "container:wx_download"` 共享主容器网络，直接访问 `127.0.0.1:2022`，不需要把 API 端口暴露到宿主。
+
+> 这里**不能**写 `service:wx-download`。若主容器不是由本 compose 创建的，用 `service:` 会让 compose 试图重建主容器并报 `container name already in use`——真重建了微信登录态就没了。`container:` 只挂网络，不碰容器。
+
+### 调参与排错
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `SNIFFER_POLL_SECONDS` | 900 | 轮询间隔 |
+| `SNIFFER_MAX_PER_RUN` | 5 | 单博主每轮最多建几个任务，防止突发刷屏 |
+| `SNIFFER_BACKFILL` | false | 首次是否补历史 |
+| `SNIFFER_INCLUDE` / `SNIFFER_EXCLUDE` | 空 | 按昵称白/黑名单 |
+| `SNIFFER_DRY_RUN` | false | 只打印不下载，先观察一阵再开 |
+
+手动跑一轮（只打印，不动手）：
+
+```bash
+docker exec wx_sniffer python3 /app/sniffer.py --once
+docker run --rm --network container:wx_download \
+  -v $PWD/sniffer:/app:ro -v $PWD/sniffer-state:/state \
+  -e API_BASE=http://127.0.0.1:2022 -e DRY_RUN=true \
+  --entrypoint python3 <image> /app/sniffer.py --once
+```
+
+- `--init`：只记基线不下载
+- state 在 `${WX_DATA_DIR}/sniffer-state/state.json`，删掉即重新建基线
+- 建任务失败不会写进 state，下一轮自动重试；成功才记，避免漏
