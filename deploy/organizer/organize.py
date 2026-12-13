@@ -29,7 +29,7 @@ TRASH_TTL_HOURS = int(os.environ.get("TRASH_TTL_HOURS", "24"))  # .trash 保留�
 POLL_SECONDS = 10
 
 PATTERN = re.compile(
-    r"^(?P<author>.+?)_(?P<ts>\d{10})-(?P<title>.+)_(?P<spec>xWT\d+)\.(?P<ext>mp4|mov|m4v)$",
+    r"^(?P<author>.+?)_(?P<ts>\d{10})-(?P<title>.+)_(?P<spec>[A-Za-z0-9]{1,12})\.(?P<ext>mp4|mov|m4v|ts)$",
     re.IGNORECASE,
 )
 

@@ -322,11 +322,20 @@ def title_key(v):
 
 
 def existing_files():
-    """下载目录下所有已归档文件名（两层：博主/文件）。失败返回 None。"""
+    """下载目录下的文件名：根目录（还没归档的）+ 博主子目录（已归档的）。
+
+    根目录那几个很关键：刚下完还没被 organizer 更名的文件也在根目录，
+    漏掉它们就会误判「缺失」，进而反复重下——曾经因此下了两份 5GB 回放。
+    """
     names = []
     try:
         for entry in os.scandir(DOWNLOADS_DIR):
-            if not entry.is_dir(follow_symlinks=False) or entry.name.startswith("."):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_file(follow_symlinks=False):
+                names.append(entry.name)          # 根目录：下载完成未归档
+                continue
+            if not entry.is_dir(follow_symlinks=False):
                 continue
             for f in os.scandir(entry.path):
                 if f.is_file():
@@ -337,6 +346,14 @@ def existing_files():
     return names
 
 
+def raw_prefix(v):
+    """下载器产出的原始文件名前缀：{author}_{created_at}- """
+    author = (v.get("author") or "").strip()
+    if not author or not v.get("createtime"):
+        return ""
+    return f"{author}_{v['createtime']}-"
+
+
 def file_present(v, names):
     """该视频对应的文件是否还在。
 
@@ -345,6 +362,9 @@ def file_present(v, names):
         旧  20261213-标题_720p.mp4
     旧命名只到日，单独按日匹配会误判，所以再叠一层标题片段。
     """
+    raw = raw_prefix(v)
+    if raw and any(n.startswith(raw) for n in names):
+        return True                      # 下载器刚下完、还没归档
     st = stem_of(v)
     if st and any(n.startswith(st + "-") for n in names):
         return True
@@ -412,12 +432,20 @@ def run_once(st, init_only=False):
     if cfg.get("redownload_missing") and names is None:
         log("下载目录不可读，本轮不做缺失检测")
 
+    retry_at = st.setdefault("retry_at", {})
+    cooldown = 1800            # 同一个视频 30 分钟内只重下一次，防止灾难性循环
+
     def missing_ids(videos, seen):
         """已标记下载但磁盘上找不到对应文件的 id。"""
         if names is None:
             return set()
+        now_ts = int(time.time())
         miss = {v["external_id"] for v in videos
-                if v["external_id"] in seen and not file_present(v, names)}
+                if v["external_id"] in seen
+                and not file_present(v, names)
+                and now_ts - retry_at.get(v["external_id"], 0) > cooldown}
+        for eid in miss:
+            retry_at[eid] = now_ts
         if miss:
             log(f"  检测到 {len(miss)} 条已下载但文件缺失，将重新下载")
         return miss
