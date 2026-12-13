@@ -231,19 +231,19 @@ docker run --rm --network container:wx_download \
 
 ---
 
-## 四、WebUI 控制台（端口 7441 → 容器 3001）
+## 四、WebUI 控制台（独立小镜像，宿主机端口由 `WEBUI_PORT` 决定）
 
 > 四个服务已经收进**同一个 compose 项目**（`name: wxdownload`），`docker compose up -d` 一把起全栈，服务间用 `http://wx-download:2022` 走项目内网络，不再需要 `docker network connect` 或 `network_mode: container:` 这些绕法。
 >
-> 注意：首次把已在跑的主容器纳入 compose 管理时，compose 会因为 env 变化重建它一次——微信登录态存在 `/config` 里通常能留住，但保险起见重建后去 7340 确认一下登录状态。换来的是**重启后依然带 `WX_VIDEO_RUN_AS_ROOT`**，不会再出现「改了配置重启又没下载按钮」。
+> 注意：首次把已在跑的主容器纳入 compose 管理时，compose 会因为 env 变化重建它一次——微信登录态存在 `/config` 里通常能留住，但保险起见重建后去网页微信里确认一下登录状态。换来的是**重启后依然带 `WX_VIDEO_RUN_AS_ROOT`**，不会再出现「改了配置重启又没下载按钮」。
 
-命令行调参太笨，加一个零依赖的网页控制台：`deploy/webui/webui.py`，只用标准库，`http.server` 起在容器 3001，宿主机映射 **7441**。
+命令行调参太笨，加一个零依赖的网页控制台：`deploy/webui/webui.py`，只用标准库，`http.server` 起在容器 3001，宿主机端口由 `WEBUI_PORT` 决定（示例值见 `.env.example`）。
 
 ```bash
 docker network create wxnet                       # 一次性
 docker network connect wxnet wx_download          # 给运行中的主容器加一块网卡
 cd deploy && docker compose up -d webui
-# 浏览器打开 http://<NAS-IP>:7441
+# 浏览器打开 http://<NAS-IP>:<WEBUI_PORT>
 ```
 
 `docker network connect` 是**热操作**：加网卡不重建容器，微信登录态不受影响。这也正是它不能改用别的方式的原因——把主容器纳入 compose 管理会触发重建。
@@ -317,7 +317,7 @@ UI 里会如实显示「已记录 0 条」并给出提示：先在微信里打�
 
 | 现象 | 处理 |
 |---|---|
-| 7441 打不开 | `docker logs wx_webui`；确认端口没被占用，`WEBUI_PORT` 可改 |
+| 控制台打不开 | `docker logs wx_webui`；确认端口没被占用，`WEBUI_PORT` 可改 |
 | 页面能开但博主列表空 | 主容器没接入 wxnet，或微信登录态失效（页面顶部徽标会显示「微信离线」） |
 | 点「立即扫描」没反应 | 嗅探器日志应出现「收到手动触发，立即执行」；没有就查 `trigger` 文件是否与嗅探器同目录 |
 | 改了开关没生效 | 点「保存开关」——开关只在保存时提交，不是即时生效 |
