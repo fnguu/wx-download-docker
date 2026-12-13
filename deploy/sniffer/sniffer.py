@@ -206,44 +206,46 @@ def create_task(video):
 
 # ---------- 三类来源 ----------
 
-def handle_source(videos, seen, first_time, max_days, max_per_run, label, init_only=False):
-    """比对 seen，决定下哪些。返回 (新建数, 本轮发现数)。
+def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
+                  label, init_only=False):
+    """比对「已下载(seen)」「基线跳过(skipped)」，决定下哪些。返回 (新建数, 候选数)。
 
-    max_days == 0 ：只同步新内容。首次见到该来源只记基线，不下载。
-    max_days >  0 ：把最近 N 天内的也纳入下载（无需基线），之后继续同步新的。
-                    超出窗口的会一直留着不算已处理，所以把 N 调大还能补下来。
+    max_days == 0 ：只同步新内容。首次见到的整批记为 skipped，之后只挑没见过的。
+    max_days >  0 ：最近 N 天内的都纳入候选，**包括当初被基线跳过的**——
+                    否则把 0 改成 3 什么也不会发生。已下载过的仍不重复下。
     """
-    new = [v for v in videos if v["external_id"] not in seen]
-    new.sort(key=lambda v: v["createtime"])
+    not_downloaded = [v for v in videos if v["external_id"] not in seen]
+    not_downloaded.sort(key=lambda v: v["createtime"])
 
     if init_only:
-        for v in new:
-            seen[v["external_id"]] = int(time.time())
-        log(f"{label}: 只记基线 {len(new)} 条（不下载）")
-        return 0, len(new)
+        for v in not_downloaded:
+            skipped[v["external_id"]] = int(time.time())
+        log(f"{label}: 只记基线 {len(not_downloaded)} 条（不下载）")
+        return 0, len(not_downloaded)
 
     if max_days > 0:
         cutoff = int(time.time()) - max_days * 86400
-        eligible = [v for v in new if (v["createtime"] or 0) >= cutoff]
-        outside = len(new) - len(eligible)
+        eligible = [v for v in not_downloaded if (v["createtime"] or 0) >= cutoff]
+        outside = len(not_downloaded) - len(eligible)
         if outside:
             log(f"{label}: 跳过 {outside} 条超出 {max_days} 天")
         if not eligible:
-            log(f"{label}: 最近 {max_days} 天内无新内容（列表 {len(videos)} 条）")
+            log(f"{label}: 最近 {max_days} 天内没有待下载内容（列表 {len(videos)} 条，"
+                f"已下载 {len(seen)} 条）")
             return 0, 0
     else:
         if first_time:
-            for v in new:
-                seen[v["external_id"]] = int(time.time())
-            log(f"{label}: 首次记录基线 {len(new)} 条（只同步之后的新内容）")
-            return 0, len(new)
-        if not new:
+            for v in not_downloaded:
+                skipped[v["external_id"]] = int(time.time())
+            log(f"{label}: 首次记录基线 {len(not_downloaded)} 条（只同步之后的新内容）")
+            return 0, len(not_downloaded)
+        eligible = [v for v in not_downloaded if v["external_id"] not in skipped]
+        if not eligible:
             log(f"{label}: 无新视频（当前 {len(videos)} 条）")
             return 0, 0
-        eligible = new
 
     todo = eligible[:max_per_run]
-    log(f"{label}: 发现 {len(eligible)} 条待下载，本轮处理 {len(todo)} 条")
+    log(f"{label}: {len(eligible)} 条待下载，本轮处理 {len(todo)} 条")
     created = 0
     for v in todo:
         when = datetime.fromtimestamp(v["createtime"], TZ).strftime("%m-%d %H:%M") if v["createtime"] else "?"
@@ -262,6 +264,45 @@ def handle_source(videos, seen, first_time, max_days, max_per_run, label, init_o
     return created, len(eligible)
 
 
+def downloaded_ids():
+    """从下载器任务列表反推「真正下载过」的 external_id 集合。"""
+    r = api("/api/v1/download_task/list?page=1&page_size=500", timeout=60)
+    if r.get("_err"):
+        return None
+    ids = set()
+    for t in ((r.get("data") or {}).get("list") or []):
+        cid = str(t.get("content_id") or "")
+        if ":" in cid:
+            ids.add(cid.split(":", 1)[1])
+    return ids
+
+
+def reconcile_seen(st):
+    """把 state 里的 seen 校正成「确实有下载任务」的那部分，其余降级为 skipped。
+
+    早期版本把基线整体写进 seen，导致改 days 后无从区分「下过」和「只是见过」。
+    """
+    done = downloaded_ids()
+    if done is None:
+        return
+    moved = 0
+    for rec in st["accounts"].values():
+        for key, skip_key in (("seen", "skipped"), ("replay_seen", "replay_skipped")):
+            seen = rec.get(key) or {}
+            skipped = rec.setdefault(skip_key, {})
+            for eid in [e for e in seen if e not in done]:
+                skipped[eid] = seen.pop(eid)
+                moved += 1
+    for k in ("liked", "history"):
+        seen = st[k].get("seen") or {}
+        skipped = st[k].setdefault("skipped", {})
+        for eid in [e for e in seen if e not in done]:
+            skipped[eid] = seen.pop(eid)
+            moved += 1
+    if moved:
+        log(f"state 校正：{moved} 条「只见过未下载」的记录改为可回补")
+
+
 def run_once(st, init_only=False):
     cfg = load_config()
     status = api("/api/channels/status", timeout=20)
@@ -269,6 +310,8 @@ def run_once(st, init_only=False):
         log("微信登录态不可用，本轮跳过")
         st["last_run"] = {"at": int(time.time()), "summary": "微信登录态不可用"}
         return 0
+
+    reconcile_seen(st)
 
     created = 0
     notes = []
@@ -289,9 +332,13 @@ def run_once(st, init_only=False):
         if not (rec_cfg["video"] or rec_cfg["replay"]):
             continue
         days = rec_cfg["days"]
-        rec = st["accounts"].setdefault(uname, {"nickname": nick, "seen": {}, "replay_seen": {}})
+        rec = st["accounts"].setdefault(uname, {"nickname": nick, "seen": {},
+                                                "replay_seen": {}, "skipped": {},
+                                                "replay_skipped": {}})
         rec.setdefault("seen", {})
         rec.setdefault("replay_seen", {})
+        rec.setdefault("skipped", {})
+        rec.setdefault("replay_skipped", {})
         rec["nickname"] = nick
         first_video = not rec.get("initialized")
         rec["initialized"] = True
@@ -303,8 +350,8 @@ def run_once(st, init_only=False):
         if rec_cfg["video"]:
             vids = [v for v in (as_video(o) for o in unwrap_objects(
                 api(f"/api/channels/contact/feed/list?username={q}"))) if v]
-            n, found = handle_source(vids, rec["seen"], first_video, days,
-                                     cfg["max_per_run"], nick, init_only)
+            n, found = handle_source(vids, rec["seen"], rec["skipped"], first_video,
+                                     days, cfg["max_per_run"], nick, init_only)
             created += n
             if found:
                 notes.append(f"{nick}+{found}")
@@ -313,8 +360,9 @@ def run_once(st, init_only=False):
         if rec_cfg["replay"]:
             rv = [v for v in (as_video(o) for o in unwrap_objects(
                 api(f"/api/channels/live/replay/list?username={q}"))) if v]
-            n2, found2 = handle_source(rv, rec["replay_seen"], first_replay, days,
-                                       cfg["replay_max_per_run"], f"{nick}·回放", init_only)
+            n2, found2 = handle_source(rv, rec["replay_seen"], rec["replay_skipped"],
+                                       first_replay, days, cfg["replay_max_per_run"],
+                                       f"{nick}·回放", init_only)
             st["replay"]["last_count"] = st["replay"].get("last_count", 0) + len(rv)
             st["replay"]["last_sync"] = int(time.time())
             created += n2
@@ -331,6 +379,7 @@ def run_once(st, init_only=False):
         vids = [v for v in (as_video(o) for o in unwrap_objects(
             api(f"/api/channels/interactioned/list?flag={key}"))) if v]
         n, found = handle_source(vids, st["liked"]["seen"],
+                                 st["liked"].setdefault("skipped", {}),
                                  not st["liked"].get("initialized"),
                                  cfg["video_days"], cfg["max_per_run"], "赞过", init_only)
         st["liked"]["initialized"] = True
@@ -346,6 +395,7 @@ def run_once(st, init_only=False):
         vids = [v for v in (as_video(o) for o in unwrap_objects(
             api("/api/channels/play/history"))) if v]
         n, found = handle_source(vids, st["history"]["seen"],
+                                 st["history"].setdefault("skipped", {}),
                                  not st["history"].get("initialized"),
                                  cfg["video_days"], cfg["max_per_run"], "看过", init_only)
         st["history"]["initialized"] = True
