@@ -284,7 +284,8 @@ def run_once(st, init_only=False):
         if not uname:
             continue
         nick = c.get("nickname") or uname
-        rec_cfg = accounts.get(uname) or {"video": True, "replay": False, "days": 0}
+        # 没有配置条目的博主默认不同步（新增关注需要在控制台手动打开）
+        rec_cfg = accounts.get(uname) or {"video": False, "replay": False, "days": 0}
         if not (rec_cfg["video"] or rec_cfg["replay"]):
             continue
         days = rec_cfg["days"]

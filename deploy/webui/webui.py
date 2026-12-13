@@ -16,6 +16,7 @@
     POST /api/save          保存配置
     POST /api/reload        重新读取关注列表并合并
     POST /api/scan          立即触发一轮扫描（写 trigger 文件）
+    POST /api/remove        {"username": ...} 把已取关的博主从配置里删掉
     GET  /api/health        探活
 
 与嗅探器共享 /state 目录：
@@ -168,7 +169,8 @@ def merge_accounts(cfg, rows):
     for f in rows:
         u = f["username"]
         if u not in cfg["accounts"]:
-            cfg["accounts"][u] = norm_account({"video": True, "replay": dflt_replay}, dflt_replay)
+            # 新增关注一律默认关闭，避免刚关注就被整库拉一遍
+            cfg["accounts"][u] = norm_account({"video": False, "replay": False}, False)
             added += 1
         cfg["accounts"][u]["nickname"] = f["nickname"]
     return added
@@ -188,8 +190,7 @@ def overview():
     for f in follow:
         u = f["username"]
         known.add(u)
-        rec = cfg["accounts"].get(u) or norm_account({"video": True},
-                                                    bool(cfg["replay"].get("enabled")))
+        rec = cfg["accounts"].get(u) or norm_account({"video": False, "replay": False}, False)
         acc_state = ((st.get("accounts") or {}).get(u) or {})
         rows.append({
             "username": u,
@@ -210,8 +211,11 @@ def overview():
             if u in known:
                 continue
             acc_state = ((st.get("accounts") or {}).get(u) or {})
+            st_nick = ((st.get("accounts") or {}).get(u) or {}).get("nickname")
             rows.append({
-                "username": u, "nickname": rec.get("nickname") or u, "avatar": "",
+                "username": u,
+                "nickname": rec.get("nickname") or st_nick or (u[:10] + "…" + u[-6:]),
+                "avatar": "",
                 "signature": "", "profession": "",
                 "video": rec["video"], "replay": rec["replay"], "days": rec["days"],
                 "seen_count": len(acc_state.get("seen") or {}),
@@ -294,6 +298,19 @@ def reload_follow():
     return {"ok": True, "added": added, "total": len(rows)}
 
 
+def remove_account(payload):
+    """把某个博主从配置里删掉（已取关的清理用）。state 保留，日后重新关注不会重复下载。"""
+    u = (payload or {}).get("username")
+    if not u:
+        return {"ok": False, "error": "username required"}
+    cfg = load_config()
+    if u not in cfg["accounts"]:
+        return {"ok": False, "error": "not in config"}
+    cfg["accounts"].pop(u, None)
+    atomic_write(CONFIG_FILE, cfg)
+    return {"ok": True, "removed": u}
+
+
 def trigger_scan():
     atomic_write(TRIGGER_FILE, {"ts": int(time.time())})
     return {"ok": True}
@@ -363,6 +380,9 @@ button.primary:hover{filter:brightness(1.08);color:#fff}
   opacity:0;pointer-events:none;transition:.22s;z-index:9}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .empty{color:var(--muted);font-size:13px;padding:10px 0}
+.del{font-size:11px;padding:4px 9px;border-radius:7px;border:1px solid var(--line);
+  background:var(--card);color:var(--muted);cursor:pointer;flex:none}
+.del:hover{border-color:var(--bad);color:var(--bad)}
 @media(max-width:600px){.ctl{gap:8px}.meta{display:none}.days{width:48px}}
 </style></head><body><div class="wrap">
 <header>
@@ -466,6 +486,7 @@ async function load(){
             <input class="days" type="number" min="0" max="3650" value="${f.days||0}" data-u="${esc(f.username)}" data-k="days"></div>
         </div>
         <div class="meta">已记录 ${f.seen_count} 条<br>${f.last_sync?fmt(f.last_sync):'未同步'}</div>
+        ${f.unfollowed?`<button class="del" title="从列表移除" onclick="doRemove('${esc(f.username)}')">删除</button>`:''}
       </div>`).join('');
   }
 
@@ -499,6 +520,12 @@ async function doReload(){
   else if(r.stale){ toast('微信未连接，已用本地缓存补全 '+r.total+' 位'); }
   else{ toast('已读取 '+r.total+' 位，新增 '+r.added+' 位'); }
   load();
+}
+async function doRemove(u){
+  if(!confirm('从列表移除这个博主？\n（只删配置，不影响已下载的文件；以后重新关注也不会重复下载）')) return;
+  const r = await fetch('/api/remove',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:u})}).then(x=>x.json());
+  toast(r.ok?'已移除':('移除失败：'+(r.error||''))); load();
 }
 async function doScan(){
   const r = await fetch('/api/scan',{method:'POST'}).then(x=>x.json());
@@ -557,6 +584,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(reload_follow())
             if path == "/api/scan":
                 return self._json(trigger_scan())
+            if path == "/api/remove":
+                return self._json(remove_account(payload))
         except Exception as e:                              # noqa: BLE001
             log(f"{path} 失败: {e}")
             return self._json({"ok": False, "error": str(e)}, 500)
