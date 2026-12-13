@@ -57,10 +57,16 @@ docker compose up -d
 四个服务在同一个 compose 项目里，`docker compose up -d` 一把起全栈：
 
 ```text
-wx-download   网页微信 + 下载器（7340）
+wx-download   网页微信 + 下载器（7340）   ← 大镜像，重建需重新扫码
 organizer     下载完成后归档
 sniffer       嗅探（关注 / 赞过 / 看过 / 直播回放）
-webui         控制台（7441）
+webui         控制台（7441）             ← python:3.12-alpine，与主镜像解耦
+```
+
+控制台是独立小镜像，改它只重建一个容器，不会碰微信登录态：
+
+```bash
+docker compose up -d webui
 ```
 
 部署细节、踩坑记录、接口契约、排错表都在 **[docs/nas-deploy.md](docs/nas-deploy.md)**。建议至少读一遍前两节，否则很可能卡在「下载按钮不出现」。

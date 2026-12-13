@@ -3,6 +3,13 @@ name: build-image
 on:
   push:
     branches: [main]
+    # 只改部署脚本/文档时不重建镜像（构建一次 3.6GB，别为改文档白跑）
+    paths-ignore:
+      - 'deploy/**'
+      - 'docs/**'
+      - 'README.md'
+      - '.gitignore'
+      - 'publish.sh'
   workflow_dispatch:
     inputs:
       source_ref:

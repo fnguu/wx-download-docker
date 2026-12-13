@@ -248,6 +248,21 @@ cd deploy && docker compose up -d webui
 
 `docker network connect` 是**热操作**：加网卡不重建容器，微信登录态不受影响。这也正是它不能改用别的方式的原因——把主容器纳入 compose 管理会触发重建。
 
+### 镜像分成两个
+
+| 服务 | 镜像 | 说明 |
+|---|---|---|
+| `wx-download` | `ghcr.io/fnguu/wx_video_download`（约 3.6GB） | 网页微信 + 下载器，**重建就要重新扫码登录** |
+| `webui` | `python:3.12-alpine`（约 50MB） | 只跑标准库，与主镜像完全解耦 |
+
+所以改控制台只要：
+
+```bash
+docker compose up -d webui     # 只重建 webui，主容器不动
+```
+
+**不要用 `docker compose up -d` 不带服务名**去做日常小改——那会检查全部服务，只要主镜像的 `latest` 变了就会重建主容器。主镜像更新（上游改版、重新构建）才会牵动登录态，那是不可避免的。想彻底避免，可以把 `WX_IMAGE` 钉死成 `b<N>` 这种具体标签，需要升级时再改。
+
 ### 能做什么
 
 | 区域 | 作用 |

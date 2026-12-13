@@ -98,7 +98,9 @@ services:
         max-file: "2"
 
   webui:
-    image: ${WX_IMAGE:-ghcr.io/fnguu/wx_video_download:latest}
+    # 独立小镜像：只跑标准库 python（约 50MB），不依赖 3.6GB 主镜像。
+    # 这样更新 webui 只需重建这一个容器，主容器纹丝不动，也就不会要求重新扫码登录。
+    image: ${WEBUI_IMAGE:-python:3.12-alpine}
     container_name: wx_webui
     restart: unless-stopped
     entrypoint: ["python3", "/app/webui.py"]
