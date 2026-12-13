@@ -1,9 +1,9 @@
 # 微信视频号下载器 —— 完整栈（单 compose 项目）
 #
-#   wx-download  网页微信 + 下载器（7340）
+#   wx-download  网页微信 + 下载器（宿主机端口 WEB_PORT，默认 3000）
 #   organizer    下载完成后按博主归档
 #   sniffer      嗅探：博主更新 / 赞过 / 看过 / 直播回放 → 自动建任务
-#   webui        嗅探控制台（7441）
+#   webui        嗅探控制台（宿主机端口 WEBUI_PORT，默认 3001）
 #
 #   cd deploy && cp .env.example .env && docker compose up -d
 #
@@ -41,7 +41,7 @@ services:
       WX_VIDEO_RUN_AS_ROOT: "true"
 
     ports:
-      - "${WEB_PORT:-7340}:3000"
+      - "${WEB_PORT:-3000}:3000"
 
     volumes:
       - ${WX_DATA_DIR:-./data}/config:/config
@@ -105,7 +105,7 @@ services:
     restart: unless-stopped
     entrypoint: ["python3", "/app/webui.py"]
     ports:
-      - "${WEBUI_PORT:-7441}:3001"
+      - "${WEBUI_PORT:-3001}:3001"
     environment:
       API_BASE: http://wx-download:2022
       STATE_DIR: /state
