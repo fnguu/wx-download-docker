@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 把当前目录推送到已经建好的 GitHub 仓库（默认 fnguu/wx-download），推送后 Actions 自动开跑
+# 把当前目录推送到已经建好的 GitHub 仓库（默认 fnguu/wx-download-docker），推送后 Actions 自动开跑
 #   用法: bash publish.sh
 #   覆盖: REPO_SLUG=fnguu/other-repo bash publish.sh
 set -euo pipefail
 
-REPO_SLUG="${REPO_SLUG:-fnguu/wx-download}"
+REPO_SLUG="${REPO_SLUG:-fnguu/wx-download-docker}"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 [ -f Dockerfile ] && [ -f .github/workflows/build-image.yml ] || {
