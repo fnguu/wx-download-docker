@@ -99,6 +99,8 @@ def load_config():
         "accounts": cfg.get("accounts") or {},
         "liked": cfg.get("liked") or {"enabled": False, "flag": 7},
         "history": cfg.get("history") or {"enabled": False},
+        "replay": cfg.get("replay") or {"enabled": False},
+        "replay_max_per_run": int(settings.get("replay_max_per_run") or 1),
     }
 
 
@@ -107,7 +109,7 @@ def load_state():
     if not isinstance(st.get("accounts"), dict):
         st = {"version": STATE_VERSION, "accounts": {}}
     st.setdefault("version", STATE_VERSION)
-    for k in ("liked", "history"):
+    for k in ("liked", "history", "replay"):
         st.setdefault(k, {"seen": {}, "initialized": False})
         st[k].setdefault("seen", {})
     return st
@@ -117,7 +119,7 @@ def prune(st):
     cutoff = time.time() - SEEN_TTL_DAYS * 86400
     for rec in st["accounts"].values():
         rec["seen"] = {k: v for k, v in (rec.get("seen") or {}).items() if v >= cutoff}
-    for k in ("liked", "history"):
+    for k in ("liked", "history", "replay"):
         st[k]["seen"] = {kk: v for kk, v in (st[k].get("seen") or {}).items() if v >= cutoff}
 
 
@@ -225,6 +227,8 @@ def run_once(st, init_only=False):
 
     created = 0
     notes = []
+    for k in ("liked", "history", "replay"):      # 本轮计数归零，避免残留上一轮
+        st[k]["last_count"] = 0
 
     # 1) 关注博主
     follow = api("/api/channels/follow/list", timeout=60)
@@ -252,6 +256,20 @@ def run_once(st, init_only=False):
         if found:
             notes.append(f"{nick}+{found}")
         rec["last_sync"] = int(time.time())
+
+        # 直播回放：同一位博主的回放列表，单独一个来源与单独上限
+        if cfg["replay"].get("enabled"):
+            rv = [v for v in (as_video(o) for o in unwrap_objects(
+                api(f"/api/channels/live/replay/list?username={q}"))) if v]
+            n2, found2 = handle_source(st, "replay", rv, st["replay"]["seen"], init_only,
+                                       cfg["backfill"], cfg["replay_max_per_run"],
+                                       f"{nick}·回放", not st["replay"].get("initialized"))
+            st["replay"]["initialized"] = True
+            st["replay"]["last_sync"] = int(time.time())
+            st["replay"]["last_count"] = st["replay"].get("last_count", 0) + len(rv)
+            created += n2
+            if found2:
+                notes.append(f"{nick}回放+{found2}")
         atomic_write(STATE_FILE, st)      # 逐个落盘，避免中途挂掉丢进度
 
     # 2) 赞过

@@ -37,10 +37,12 @@ PORT = int(os.environ.get("WEBUI_PORT", "3001"))
 
 DEFAULT_CONFIG = {
     "version": 1,
-    "settings": {"poll_seconds": 900, "max_per_run": 5, "backfill": False},
+    "settings": {"poll_seconds": 900, "max_per_run": 5, "backfill": False,
+                 "replay_max_per_run": 1},
     "accounts": {},                       # username -> {enabled, nickname}
     "liked": {"enabled": False, "flag": 7},
     "history": {"enabled": False},
+    "replay": {"enabled": False},
 }
 
 
@@ -79,7 +81,7 @@ def load_config():
     if isinstance(cfg, dict):
         out["settings"].update(cfg.get("settings") or {})
         out["accounts"] = cfg.get("accounts") or {}
-        for k in ("liked", "history"):
+        for k in ("liked", "history", "replay"):
             if isinstance(cfg.get(k), dict):
                 out[k].update(cfg[k])
     return out
@@ -168,6 +170,10 @@ def overview():
         "history": {"enabled": cfg["history"]["enabled"], "seen_count": len(hist_v),
                     "last_sync": (st.get("history") or {}).get("last_sync"),
                     "last_count": (st.get("history") or {}).get("last_count")},
+        "replay": {"enabled": cfg["replay"]["enabled"],
+                   "seen_count": len(((st.get("replay") or {}).get("seen") or {})),
+                   "last_sync": (st.get("replay") or {}).get("last_sync"),
+                   "last_count": (st.get("replay") or {}).get("last_count")},
         "settings": cfg["settings"],
         "run": st.get("last_run") or {},
         "now": int(time.time()),
@@ -189,8 +195,11 @@ def save(payload):
             pass
     if "history_enabled" in payload:
         cfg["history"]["enabled"] = bool(payload["history_enabled"])
+    if "replay_enabled" in payload:
+        cfg["replay"]["enabled"] = bool(payload["replay_enabled"])
     s = payload.get("settings") or {}
-    for k, lo, hi in (("poll_seconds", 120, 86400), ("max_per_run", 1, 50)):
+    for k, lo, hi in (("poll_seconds", 120, 86400), ("max_per_run", 1, 50),
+                      ("replay_max_per_run", 1, 20)):
         if k in s:
             try:
                 cfg["settings"][k] = max(lo, min(hi, int(s[k])))
@@ -305,8 +314,13 @@ code{font-size:12px;background:var(--bg);border:1px solid var(--line);border-rad
     <div class="who"><b>看过（播放历史）</b><span id="hist-sub">载入中…</span></div>
     <label class="switch"><input type="checkbox" id="hist" onchange="onToggle()"><span class="sl"></span></label>
   </div>
+  <div class="row">
+    <div class="who"><b>直播回放</b><span id="replay-sub">载入中…</span></div>
+    <label class="switch"><input type="checkbox" id="replay" onchange="onToggle()"><span class="sl"></span></label>
+  </div>
   <div class="warn" id="liked-warn" style="display:none"></div>
   <div class="hint">赞过列表由微信侧的互动接口提供。若长期为 0，先在微信里打开一次「赞过」页面，让登录态带上该上下文。</div>
+  <div class="hint">直播回放体积大（11 分钟约 100MB，4 小时可达 2GB+），默认每轮只取 1 条，首次启用只记基线不下载。</div>
 </div>
 
 <div class="card">
@@ -314,6 +328,7 @@ code{font-size:12px;background:var(--bg);border:1px solid var(--line);border-rad
   <div class="grid">
     <div><label class="f">轮询间隔（秒，最小 120）</label><input type="number" id="poll" min="120"></div>
     <div><label class="f">单博主每轮上限</label><input type="number" id="maxr" min="1" max="50"></div>
+    <div><label class="f">回放每轮上限</label><input type="number" id="rpmax" min="1" max="20"></div>
   </div>
   <div class="row" style="margin-top:10px">
     <div class="who"><b>新博主补历史</b><span>开启后首次嗅探会连历史视频一起下</span></div>
@@ -365,6 +380,8 @@ async function load(){
   }
   $('liked').checked = r.liked.enabled;
   $('liked-sub').textContent = `已记录 ${r.liked.seen_count} 条 · 上次 ${fmt(r.liked.last_sync)} · 最近一批 ${r.liked.last_count||0} 条`;
+  $('replay').checked = r.replay.enabled;
+  $('replay-sub').textContent = `已记录 ${r.replay.seen_count} 条 · 上次 ${fmt(r.replay.last_sync)} · 最近一批 ${r.replay.last_count||0} 条`;
   $('hist').checked = r.history.enabled;
   $('hist-sub').textContent = `已记录 ${r.history.seen_count} 条 · 上次 ${fmt(r.history.last_sync)} · 最近一批 ${r.history.last_count||0} 条`;
   if(r.liked.enabled && !r.liked.seen_count && !r.liked.last_sync){
@@ -373,6 +390,7 @@ async function load(){
   }else{ $('liked-warn').style.display='none'; }
   $('poll').value = r.settings.poll_seconds;
   $('maxr').value = r.settings.max_per_run;
+  $('rpmax').value = r.settings.replay_max_per_run || 1;
   $('backfill').checked = !!r.settings.backfill;
   if(r.warnings && r.warnings.length) toast(r.warnings[0]);
 }
@@ -382,7 +400,9 @@ async function doSave(){
   const accounts = {};
   document.querySelectorAll('#list input[type=checkbox]').forEach(i=>{accounts[i.dataset.u]=i.checked;});
   const body = {accounts, liked_enabled:$('liked').checked, history_enabled:$('hist').checked,
-    settings:{poll_seconds:+$('poll').value, max_per_run:+$('maxr').value, backfill:$('backfill').checked}};
+    replay_enabled:$('replay').checked,
+    settings:{poll_seconds:+$('poll').value, max_per_run:+$('maxr').value, backfill:$('backfill').checked,
+              replay_max_per_run:+$('rpmax').value}};
   const r = await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)}).then(r=>r.json());
   toast(r.ok?'已保存':'保存失败'); load();

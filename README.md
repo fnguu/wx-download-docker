@@ -88,7 +88,7 @@ downloads/
 cd deploy && docker compose up -d sniffer   # 详情见 docs/nas-deploy.md 第三节
 ```
 
-还能再加一个 `webui` sidecar：网页上勾选**哪些博主需要同步**、开关「赞过 / 看过」来源、手动触发扫描。
+还能再加一个 `webui` sidecar：网页上勾选**哪些博主需要同步**、开关「赞过 / 看过 / 直播回放」来源、手动触发扫描。
 
 ```bash
 docker network create wxnet && docker network connect wxnet wx_download
