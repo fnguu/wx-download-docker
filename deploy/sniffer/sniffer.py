@@ -242,6 +242,14 @@ def handle_source(videos, seen, skipped, first_time, max_days, max_per_run,
 
     forced = [v for v in not_downloaded if v["external_id"] in force_ids]
     rest = [v for v in not_downloaded if v["external_id"] not in force_ids]
+    if max_days > 0:
+        # 重下缺失同样受天数窗口约束：窗口外的旧内容即使文件没了也不补，
+        # 否则「5 天」形同虚设（历史回放会被一路拉回来）
+        cutoff_f = int(time.time()) - max_days * 86400
+        kept = [v for v in forced if (v["createtime"] or 0) >= cutoff_f]
+        if len(kept) != len(forced):
+            log(f"{label}: {len(forced) - len(kept)} 条缺失文件超出 {max_days} 天，不补下")
+        forced = kept
 
     if init_only:
         for v in not_downloaded:
