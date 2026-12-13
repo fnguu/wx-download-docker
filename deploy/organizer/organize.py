@@ -25,6 +25,7 @@ ROOT = "/downloads"
 OWNER_UID = 1000                     # NAS 上的 zyw787878
 OWNER_GID = 1000
 SETTLE_SECONDS = 8          # mtime 超过这么久才认为是下载完成的
+TRASH_TTL_HOURS = int(os.environ.get("TRASH_TTL_HOURS", "24"))  # .trash 保留时长，0=不清理
 POLL_SECONDS = 10
 
 PATTERN = re.compile(
@@ -91,9 +92,41 @@ def quality_label(width, height):
     return f"{short}p"
 
 
+def purge_trash():
+    """清理 .trash 里超过保留期的条目：重复文件、手动挪走的旧文件。"""
+    if TRASH_TTL_HOURS <= 0:
+        return
+    trash = os.path.join(ROOT, ".trash")
+    cutoff = time.time() - TRASH_TTL_HOURS * 3600
+    if not os.path.isdir(trash):
+        return                      # 没有 .trash 目录属正常
+    removed = freed = 0
+    # 递归处理：.trash 里可能整目录挪进来（比如不再同步的博主）
+    for root, dirs, files in os.walk(trash, topdown=False):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                st = os.stat(path)
+                if st.st_mtime > cutoff:
+                    continue
+                os.remove(path)
+                removed += 1
+                freed += st.st_size
+            except OSError:
+                continue
+        if root != trash:
+            try:
+                os.rmdir(root)      # 空了就顺手删掉空目录
+            except OSError:
+                pass
+    if removed:
+        log(f"purged {removed} item(s) from .trash, freed {freed // 1048576} MB")
+
+
 def main():
     log(f"started, watching {ROOT}")
     while True:
+        purge_trash()
         try:
             entries = list(os.scandir(ROOT))
         except OSError as e:

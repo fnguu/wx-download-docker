@@ -52,7 +52,6 @@ DEFAULT_CONFIG = {
                  "redownload_missing": False},
     "accounts": {},                       # username -> {video, replay, days, nickname}
     "liked": {"enabled": False, "flag": 7},
-    "history": {"enabled": False},
     "replay": {"enabled": False},         # 仅作为新博主的默认回放开关
 }
 
@@ -106,7 +105,7 @@ def load_config():
     out = json.loads(json.dumps(DEFAULT_CONFIG))
     if isinstance(cfg, dict):
         out["settings"].update(cfg.get("settings") or {})
-        for k in ("liked", "history", "replay"):
+        for k in ("liked", "replay"):
             if isinstance(cfg.get(k), dict):
                 out[k].update(cfg[k])
         dflt_replay = bool(out["replay"].get("enabled"))
@@ -225,7 +224,6 @@ def overview():
             })
 
     liked_v = ((st.get("liked") or {}).get("seen") or {})
-    hist_v = ((st.get("history") or {}).get("seen") or {})
     status = api_get("/api/channels/status", timeout=15)
     available = bool((status.get("data") or {}).get("available"))
 
@@ -239,9 +237,6 @@ def overview():
                   "seen_count": len(liked_v),
                   "last_sync": (st.get("liked") or {}).get("last_sync"),
                   "last_count": (st.get("liked") or {}).get("last_count")},
-        "history": {"enabled": cfg["history"]["enabled"], "seen_count": len(hist_v),
-                    "last_sync": (st.get("history") or {}).get("last_sync"),
-                    "last_count": (st.get("history") or {}).get("last_count")},
         "settings": cfg["settings"],
         "run": st.get("last_run") or {},
         "now": int(time.time()),
@@ -269,8 +264,6 @@ def save(payload):
             cfg["liked"]["flag"] = max(0, int(payload["liked_flag"]))
         except (TypeError, ValueError):
             pass
-    if "history_enabled" in payload:
-        cfg["history"]["enabled"] = bool(payload["history_enabled"])
     s = payload.get("settings") or {}
     if "redownload_missing" in s:
         cfg["settings"]["redownload_missing"] = bool(s["redownload_missing"])
@@ -413,12 +406,8 @@ button.primary:hover{filter:brightness(1.08);color:#fff}
     <div class="ctl"><div class="tog"><span>同步</span>
       <label class="switch"><input type="checkbox" id="liked"><span class="sl"></span></label></div></div>
   </div>
-  <div class="row">
-    <div class="who"><b>看过（播放历史）</b><span id="hist-sub">载入中…</span></div>
-    <div class="ctl"><div class="tog"><span>同步</span>
-      <label class="switch"><input type="checkbox" id="hist"><span class="sl"></span></label></div></div>
   </div>
-  <div class="hint">这两项与具体博主无关，属全局来源；首次启用只记基线不下载。</div>
+  <div class="hint">点赞与具体博主无关，属全局来源，默认关闭；首次启用只记基线不下载。</div>
 </div>
 
 <div class="card">
@@ -500,8 +489,6 @@ async function load(){
 
   $('liked').checked = r.liked.enabled;
   $('liked-sub').textContent = `已记录 ${r.liked.seen_count} 条 · 上次 ${fmt(r.liked.last_sync)}`;
-  $('hist').checked = r.history.enabled;
-  $('hist-sub').textContent = `已记录 ${r.history.seen_count} 条 · 上次 ${fmt(r.history.last_sync)}`;
   $('poll').value = r.settings.poll_seconds;
   $('maxr').value = r.settings.max_per_run;
   $('rpmax').value = r.settings.replay_max_per_run || 1;
@@ -516,7 +503,7 @@ async function doSave(){
     accounts[u][k] = (k === 'days') ? (+i.value || 0) : i.checked;
   });
   const body = {accounts,
-    liked_enabled:$('liked').checked, history_enabled:$('hist').checked,
+    liked_enabled:$('liked').checked,
     settings:{poll_seconds:+$('poll').value, max_per_run:+$('maxr').value,
               replay_max_per_run:+$('rpmax').value,
               redownload_missing:$('redl').checked}};

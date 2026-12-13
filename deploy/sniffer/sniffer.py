@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-微信视频号「嗅探」——关注博主有新视频、或你赞过/看过新视频时自动下载
+微信视频号「嗅探」——关注博主有新视频、或你赞过新视频时自动下载
 
 数据来源全部复用下载器已持有的微信登录态，不需要浏览器：
     GET  /api/channels/status                       登录态是否可用
     GET  /api/channels/follow/list                  关注列表
     GET  /api/channels/contact/feed/list?username=  某个博主的最新动态
     GET  /api/channels/interactioned/list?flag=7    互动（赞过）列表
-    GET  /api/channels/play/history                 播放历史
     POST /api/v1/download_task/create               建下载任务
 
 配置由 WebUI 写入 /state/config.json，每轮重读，改完无需重启：
@@ -16,7 +15,6 @@
       "settings": {"poll_seconds": 900, "max_per_run": 5, "backfill": false},
       "accounts": {"<username>": {"enabled": true, "nickname": "..."}},
       "liked":    {"enabled": false, "flag": 7},
-      "history":  {"enabled": false}
     }
 
 命令行：
@@ -120,7 +118,6 @@ def load_config():
         "accounts": norm_accounts(cfg.get("accounts") or {},
                                   bool((cfg.get("replay") or {}).get("enabled"))),
         "liked": cfg.get("liked") or {"enabled": False, "flag": 7},
-        "history": cfg.get("history") or {"enabled": False},
         "replay": cfg.get("replay") or {"enabled": False},
         "replay_max_per_run": int(settings.get("replay_max_per_run") or 1),
         # 发布时间窗（天）：0 = 不限。只影响"要不要下"，不影响基线记录
@@ -135,7 +132,7 @@ def load_state():
     if not isinstance(st.get("accounts"), dict):
         st = {"version": STATE_VERSION, "accounts": {}}
     st.setdefault("version", STATE_VERSION)
-    for k in ("liked", "history", "replay"):
+    for k in ("liked", "replay"):
         st.setdefault(k, {"seen": {}, "initialized": False})
         st[k].setdefault("seen", {})
     return st
@@ -145,7 +142,7 @@ def prune(st):
     cutoff = time.time() - SEEN_TTL_DAYS * 86400
     for rec in st["accounts"].values():
         rec["seen"] = {k: v for k, v in (rec.get("seen") or {}).items() if v >= cutoff}
-    for k in ("liked", "history", "replay"):
+    for k in ("liked", "replay"):
         st[k]["seen"] = {kk: v for kk, v in (st[k].get("seen") or {}).items() if v >= cutoff}
 
 
@@ -387,7 +384,7 @@ def reconcile_seen(st):
             for eid in [e for e in seen if e not in done]:
                 skipped[eid] = seen.pop(eid)
                 moved += 1
-    for k in ("liked", "history"):
+    for k in ("liked",):
         seen = st[k].get("seen") or {}
         skipped = st[k].setdefault("skipped", {})
         for eid in [e for e in seen if e not in done]:
@@ -425,7 +422,7 @@ def run_once(st, init_only=False):
             log(f"  检测到 {len(miss)} 条已下载但文件缺失，将重新下载")
         return miss
 
-    for k in ("liked", "history", "replay"):      # 本轮计数归零，避免残留上一轮
+    for k in ("liked", "replay"):                 # 本轮计数归零，避免残留上一轮
         st[k]["last_count"] = 0
 
     # 1) 关注博主（逐人决定：视频 / 回放 / 天数）
@@ -501,23 +498,6 @@ def run_once(st, init_only=False):
         created += n
         if found:
             notes.append(f"赞过+{found}")
-        atomic_write(STATE_FILE, st)
-
-    # 3) 播放历史
-    if cfg["history"].get("enabled"):
-        vids = [v for v in (as_video(o) for o in unwrap_objects(
-            api("/api/channels/play/history"))) if v]
-        n, found = handle_source(vids, st["history"]["seen"],
-                                 st["history"].setdefault("skipped", {}),
-                                 not st["history"].get("initialized"),
-                                 cfg["video_days"], cfg["max_per_run"], "看过", init_only,
-                                 missing_ids(vids, st["history"]["seen"]))
-        st["history"]["initialized"] = True
-        st["history"]["last_sync"] = int(time.time())
-        st["history"]["last_count"] = len(vids)
-        created += n
-        if found:
-            notes.append(f"看过+{found}")
         atomic_write(STATE_FILE, st)
 
     summary = ("新建 " + str(created) + " 个任务" + ("（" + "、".join(notes) + "）" if notes else "")) \
