@@ -28,10 +28,21 @@ SETTLE_SECONDS = 8          # mtime 超过这么久才认为是下载完成的
 TRASH_TTL_HOURS = int(os.environ.get("TRASH_TTL_HOURS", "24"))  # .trash 保留时长，0=不清理
 POLL_SECONDS = 10
 
+# 只依赖文件名模板的形状，不假设 spec 长什么样：
+#     {作者}_{时间戳}-{标题}_{任意码流标识}.{扩展名}
+# 作者可含下划线，标题可含下划线/横线，spec 允许 xWT111 / xV0 / v2 / (1) 之类。
 PATTERN = re.compile(
-    r"^(?P<author>.+?)_(?P<ts>\d{10})-(?P<title>.+)_(?P<spec>[A-Za-z0-9]{1,12})\.(?P<ext>mp4|mov|m4v|ts)$",
-    re.IGNORECASE,
+    r"^(?P<author>.+?)_(?P<ts>\d{10,13})-(?P<title>.+)_(?P<spec>[^_/\\]{1,20})\.(?P<ext>[A-Za-z0-9]{1,5})$"
 )
+
+
+def ts_seconds(raw):
+    """时间是 10 位秒或 13 位毫秒，统一成秒。"""
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return v // 1000 if v > 10 ** 11 else v
 
 
 def log(msg):
@@ -152,7 +163,8 @@ def main():
             ext = m.group("ext").lower()
             try:
                 # 日期+时间：同名直播回放靠秒级时间戳就能区分，不再依赖冲突后缀
-                date_str = datetime.fromtimestamp(int(m.group("ts")), CST).strftime("%Y%m%d_%H%M%S")
+                date_str = datetime.fromtimestamp(ts_seconds(m.group("ts")), CST) \
+                    .strftime("%Y%m%d_%H%M%S")
             except (ValueError, OSError, OverflowError):
                 date_str = datetime.now(CST).strftime("%Y%m%d_%H%M%S")
 
