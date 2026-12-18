@@ -1,9 +1,9 @@
 # 微信视频号下载器 —— 完整栈（单 compose 项目）
 #
-#   wx-download  网页微信 + 下载器（宿主机端口 WEB_PORT，默认 3000）
+#   wx-download  网页微信 + 下载器（HTTP: WEB_PORT 默认 3000；HTTPS: WEB_HTTPS_PORT 默认 3001）
 #   organizer    下载完成后按博主归档
 #   sniffer      嗅探：博主更新 / 赞过 / 看过 / 直播回放 → 自动建任务
-#   webui        嗅探控制台（宿主机端口 WEBUI_PORT，默认 3001）
+#   webui        嗅探控制台（宿主机端口 WEBUI_PORT，默认 3002；容器内 3003）
 #
 #   cd deploy && cp .env.example .env && docker compose up -d
 #
@@ -39,9 +39,19 @@ services:
       #   tun.New: operation not permitted
       ENABLE_LOG: "true"
       WX_VIDEO_RUN_AS_ROOT: "true"
+      # Selkies 显示与访问补丁（镜像内已内置为默认值，这里显式列出便于覆盖）：
+      #   SCALING_DPI 固定 96，避免浏览器页面缩放把整个桌面放大
+      #   CURSOR_SIZE 固定 24，避免光标按 HiDPI 放大
+      #   WEB_ROOT 使用磁盘前端（配合镜像内 selkies-core.js 补丁，HTTP 也能进入）
+      #   ENCODER 固定 jpeg，HTTP 下没有 WebCodecs 时走 WebSocket 推流
+      SELKIES_SCALING_DPI: "96"
+      SELKIES_CURSOR_SIZE: "24"
+      SELKIES_WEB_ROOT: /usr/share/selkies/web
+      SELKIES_ENCODER: jpeg
 
     ports:
       - "${WEB_PORT:-3000}:3000"
+      - "${WEB_HTTPS_PORT:-3001}:3001"
 
     volumes:
       - ${WX_DATA_DIR:-./data}/config:/config
@@ -105,7 +115,7 @@ services:
     restart: unless-stopped
     entrypoint: ["python3", "/app/webui.py"]
     ports:
-      - "${WEBUI_PORT:-3001}:3003"
+      - "${WEBUI_PORT:-3002}:3003"
     environment:
       API_BASE: http://wx-download:2022
       STATE_DIR: /state

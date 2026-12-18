@@ -51,8 +51,9 @@ docker compose up -d
 
 | 地址 | 用途 |
 |---|---|
-| `http://<NAS-IP>:<WEB_PORT>` | 网页微信（首次进桌面扫码登录） |
-| `http://<NAS-IP>:<WEBUI_PORT>` | 嗅探控制台 |
+| `http://<NAS-IP>:<WEB_PORT>` | 网页微信（HTTP，默认 3000；首次进桌面扫码登录） |
+| `https://<NAS-IP>:<WEB_HTTPS_PORT>` | 网页微信（HTTPS，默认 3001；自签证书，首次需点「继续前往」） |
+| `http://<NAS-IP>:<WEBUI_PORT>` | 嗅探控制台（默认 3002；容器内 3003） |
 
 四个服务在同一个 compose 项目里，`docker compose up -d` 一把起全栈：
 
@@ -87,8 +88,9 @@ docker compose up -d webui
 
 ```text
 .github/workflows/build-image.yml   构建 amd64 镜像推 GHCR
-Dockerfile                          多阶段构建：编译下载器 → 组装运行镜像
+Dockerfile                          多阶段构建：编译下载器 → 组装运行镜像（含 Selkies 补丁）
 publish.sh                          一键推送触发构建
+patches/                            构建期补丁：Selkies 前端/启动脚本、WeChat DPI 与光标固定
 deploy/
   docker-compose.yaml               单项目全栈
   .env.example                      端口 / 属主 / 数据目录 / 镜像

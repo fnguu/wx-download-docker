@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 CST = timezone(timedelta(hours=8))   # 固定 UTC+8，不依赖容器的 tzdata
 ROOT = "/downloads"
-OWNER_UID = 1000                     # NAS 上的 zyw787878
+OWNER_UID = 1000                     # 归档后文件属主 UID（与 PUID 保持一致）
 OWNER_GID = 1000
 SETTLE_SECONDS = 8          # mtime 超过这么久才认为是下载完成的
 TRASH_TTL_HOURS = int(os.environ.get("TRASH_TTL_HOURS", "24"))  # .trash 保留时长，0=不清理

@@ -399,3 +399,32 @@ UI 里会如实显示「已记录 0 条」并给出提示：先在微信里打�
 | 页面能开但博主列表空 | 主容器没接入 wxnet，或微信登录态失效（页面顶部徽标会显示「微信离线」） |
 | 点「立即扫描」没反应 | 嗅探器日志应出现「收到手动触发，立即执行」；没有就查 `trigger` 文件是否与嗅探器同目录 |
 | 改了开关没生效 | 点「保存开关」——开关只在保存时提交，不是即时生效 |
+
+---
+
+## 五、网页访问与显示（Selkies 补丁）
+
+镜像里固化了几处 Selkies / 桌面显示补丁（源码在 `patches/`），compose 也给了对应默认值；从仓库直接部署即可得到一致的表现，不需要额外挂载宿主机脚本。
+
+### 两个入口
+
+| 地址 | 说明 |
+|---|---|
+| `http://<NAS-IP>:<WEB_PORT>`（默认 3000） | 普通浏览器直接打开；无 WebCodecs，自动走 WebSocket + JPEG 推流 |
+| `https://<NAS-IP>:<WEB_HTTPS_PORT>`（默认 3001） | 容器自签证书（CN=localhost），首次需点「继续前往」 |
+
+### 做了什么
+
+- `SELKIES_SCALING_DPI=96`：锁定 Selkies 桌面缩放，浏览器页面缩放（devicePixelRatio 变化）不会再让整个桌面被放大。
+- `SELKIES_CURSOR_SIZE=24` + `patches/wx-xft-dpi-keeper.sh`：光标固定 24px；同时把 XFCE `/Gtk/CursorThemeSize` 与 xrdb `Xcursor.size` 压在 24，避免历史 HiDPI 配置把光标放大。
+- `patches/wx-start-wechat` + keeper：微信在 `Xft.dpi=96` 下只渲染 75% 宽度，所以启动微信前把 XFCE `/Xft/DPI` 与 xrdb `Xft.dpi` 设为 128，并由 keeper 每 2 秒纠回（Selkies 客户端连接时会把 DPI 同步回 96）。
+- `SELKIES_WEB_ROOT=/usr/share/selkies/web`：让 Selkies 从磁盘加载前端，而不是二进制内嵌版本。
+- `patches/patch-selkies.py`（构建期执行）：把磁盘前端 `selkies-core.js` 中的 `window.isSecureContext` 检查短路，HTTP 下不再报错黑屏；并给 `svc-selkies/run` 注入 `SELKIES_WEB_ROOT` / `SELKIES_ENCODER=jpeg` 默认导出。
+- `SELKIES_ENCODER=jpeg`：HTTP 下没有 WebCodecs，固定 JPEG 推流；HTTPS 入口共用同一编码器。
+
+### 注意
+
+- 补丁全部在镜像构建时固化（`COPY patches/...` + `python3 /usr/local/bin/patch-selkies.py`），compose 不再需要挂载宿主机脚本。
+- `patch-selkies.py` 找不到预期锚点时会直接让构建失败——基础镜像升级改动 Selkies 前端或启动脚本时能第一时间发现，而不是静默失效。
+- 修改 `patches/` 或 `Dockerfile` 会触发镜像重建；只改 `deploy/`、`docs/`、`README.md` 不会触发构建。
+

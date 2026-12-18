@@ -41,7 +41,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     WX_VIDEO_HOME=/config/wx_video_download \
     WX_VIDEO_SEED_HOME=/usr/local/share/wx_video_download \
     WX_CHANNELS_DOWNLOAD_CONFIG_FILEPATH=/config/wx_video_download/config.yaml \
-    WECHAT_BIN=/usr/bin/wechat
+    WECHAT_BIN=/usr/bin/wechat \
+    SELKIES_SCALING_DPI=96 \
+    SELKIES_CURSOR_SIZE=24 \
+    SELKIES_WEB_ROOT=/usr/share/selkies/web \
+    SELKIES_ENCODER=jpeg
 
 COPY --from=hwcap-builder /out/wx-hide-sve-sme.so /usr/local/lib/wx-hide-sve-sme.so
 COPY --from=hwcap-builder /out/wx-needs-sme-workaround /usr/local/libexec/wx-needs-sme-workaround
@@ -78,6 +82,10 @@ RUN set -eux; \
 COPY --from=builder /out/wx_video_download /usr/local/share/wx_video_download/wx_video_download
 COPY src/internal/config/config.template.yaml /usr/local/share/wx_video_download/config.yaml
 COPY src/docker/webtop/rootfs/ /
+# Selkies 显示与 HTTP 兼容补丁（构建期固化，不依赖宿主机挂载）
+COPY patches/wx-start-wechat /usr/local/bin/wx-start-wechat
+COPY patches/wx-xft-dpi-keeper.sh /usr/local/bin/wx-xft-dpi-keeper.sh
+COPY patches/patch-selkies.py /usr/local/bin/patch-selkies.py
 
 # 让 API / 代理监听 0.0.0.0，并默认开启 TUN，供容器内微信与桌面共用
 RUN set -eux; \
@@ -87,6 +95,8 @@ RUN set -eux; \
     : > /usr/local/share/wx_video_download/global.js; \
     chmod +x /usr/local/share/wx_video_download/wx_video_download; \
     setcap cap_net_admin,cap_net_raw+ep /usr/local/share/wx_video_download/wx_video_download || true; \
-    chmod +x /usr/local/bin/wx-* /custom-cont-init.d/*
+    chmod +x /usr/local/bin/wx-* /custom-cont-init.d/*; \
+    python3 /usr/local/bin/patch-selkies.py; \
+    rm -f /usr/local/bin/patch-selkies.py
 
 EXPOSE 3000 3001 2022 2023
