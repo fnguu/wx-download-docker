@@ -105,11 +105,11 @@ services:
     restart: unless-stopped
     entrypoint: ["python3", "/app/webui.py"]
     ports:
-      - "${WEBUI_PORT:-3001}:3001"
+      - "${WEBUI_PORT:-3001}:3003"
     environment:
       API_BASE: http://wx-download:2022
       STATE_DIR: /state
-      WEBUI_PORT: "3001"
+      WEBUI_PORT: "3003"
       TZ_OFFSET_HOURS: ${TZ_OFFSET_HOURS:-8}
     volumes:
       - ${WX_DATA_DIR:-./data}/webui:/app:ro

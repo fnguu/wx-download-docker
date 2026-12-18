@@ -3,7 +3,7 @@
 """
 视频号嗅探 WebUI —— 逐博主开关「视频 / 回放」，并设定回补天数
 
-零依赖（只用标准库），监听 3001，宿主机端口由 compose 的 WEBUI_PORT 决定。
+零依赖（只用标准库），监听 3003，宿主机端口由 compose 的 WEBUI_PORT 决定。
 
 每个主播一行，右侧三个控件：
     视频   是否同步该博主的普通视频
@@ -43,7 +43,7 @@ STATE_DIR = os.environ.get("STATE_DIR", "/state")
 CONFIG_FILE = os.path.join(STATE_DIR, "config.json")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 TRIGGER_FILE = os.path.join(STATE_DIR, "trigger")
-PORT = int(os.environ.get("WEBUI_PORT", "3001"))
+PORT = int(os.environ.get("WEBUI_PORT", "3003"))
 
 DEFAULT_CONFIG = {
     "version": 2,
@@ -345,8 +345,9 @@ h1{font-size:19px;margin:0;font-weight:650}
 .avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;background:var(--line);flex:none}
 .who{flex:1;min-width:0}
 .who b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.who span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;
+.who>span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
+.who b .badge{display:inline-block;margin-left:4px;font-weight:500;vertical-align:1px}
 .ctl{display:flex;align-items:flex-start;gap:12px;flex:none}
 .tog{display:flex;flex-direction:column;align-items:center;gap:4px;
   font-size:11px;color:var(--muted);line-height:1}
@@ -405,7 +406,6 @@ button.primary:hover{filter:brightness(1.08);color:#fff}
     <div class="who"><b>赞过的视频</b><span id="liked-sub">载入中…</span></div>
     <div class="ctl"><div class="tog"><span>同步</span>
       <label class="switch"><input type="checkbox" id="liked"><span class="sl"></span></label></div></div>
-  </div>
   </div>
   <div class="hint">点赞与具体博主无关，属全局来源，默认关闭；首次启用只记基线不下载。</div>
 </div>

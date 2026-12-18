@@ -239,7 +239,7 @@ docker run --rm --network container:wx_download \
 >
 > 注意：首次把已在跑的主容器纳入 compose 管理时，compose 会因为 env 变化重建它一次——微信登录态存在 `/config` 里通常能留住，但保险起见重建后去网页微信里确认一下登录状态。换来的是**重启后依然带 `WX_VIDEO_RUN_AS_ROOT`**，不会再出现「改了配置重启又没下载按钮」。
 
-命令行调参太笨，加一个零依赖的网页控制台：`deploy/webui/webui.py`，只用标准库，`http.server` 起在容器 3001，宿主机端口由 `WEBUI_PORT` 决定（示例值见 `.env.example`）。
+命令行调参太笨，加一个零依赖的网页控制台：`deploy/webui/webui.py`，只用标准库，`http.server` 起在容器 3003，宿主机端口由 `WEBUI_PORT` 决定（示例值见 `.env.example`）。
 
 ```bash
 docker network create wxnet                       # 一次性
